@@ -59,11 +59,10 @@ export default function telegram(pi: ExtensionAPI): void {
   // No Pi/TUI slash commands and no Telegram transport slash-command handlers.
   pi.registerTool({
     name: "telegram_delivery_status", label: "Telegram delivery diagnostics", exposure: "codemode",
-    description: "Read bounded credential-safe local delivery phases, optionally filtered by an opaque reply, notice or delivery ID. No network, replay, maintenance or alerts. API acknowledgment is not phone receipt. Missing records never prove non-delivery; this is a best-effort seven-day ring, not a complete audit.",
+    description: "Read bounded credential-safe local delivery phases, optionally filtered by an opaque reply or delivery ID. No network, replay, maintenance or alerts. API acknowledgment is not phone receipt. Missing records never prove non-delivery; this is a best-effort seven-day ring, not a complete audit.",
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     parameters: Type.Object({
       reply: Type.Optional(Type.String({ pattern: "^[a-f0-9-]{36}$" })),
-      notice: Type.Optional(Type.String({ pattern: "^[a-f0-9-]{36}$" })),
       delivery: Type.Optional(Type.String({ pattern: "^[a-f0-9-]{36}$" })),
       limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
     }, { additionalProperties: false }),

@@ -278,9 +278,9 @@ test("an ambiguous final retries once and succeeds without a warning", { concurr
   assert.equal(h.notices.length, 0, "a successful retry must not warn");
 });
 
-test("an ambiguous final that fails twice is never queued and keeps the existing failure warning", { concurrency: false }, async t => {
+test("an ambiguous final that fails every attempt is never queued and keeps the existing failure warning", { concurrency: false }, async t => {
   const server = new Server();
-  server.sendFailures = 2;
+  server.sendFailures = 4;
   server.sendFailureCause = "ECONNRESET";
   const h = await fixture(t, { server, retryDelays: [0, 0, 0] });
   await until(() => h.bridge.status === "connected");
@@ -290,7 +290,7 @@ test("an ambiguous final that fails twice is never queued and keeps the existing
   const bot = createHash("sha256").update(config.token).digest("hex").slice(0, 16);
   const pending = resolve(h.dir, "state", bot, "pending-finals.json");
   await assert.rejects(readFile(pending, "utf8"), /ENOENT/);
-  assert.equal(server.texts().filter(item => item.text === "Ambiguous final.").length, 2, "the retry is bounded to one extra attempt");
+  assert.equal(server.texts().filter(item => item.text === "Ambiguous final.").length, 4, "the retry is bounded to three extra attempts");
   assert.ok(server.texts().some(item => item.text.includes("Delivery outcome unknown")));
   assert.equal(h.notices.length, 1);
 });
@@ -1283,7 +1283,7 @@ test("durable final failure and its separately acknowledged warning share reply 
     const response = await original(url, init);
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
     const text = String(body.rich_message?.markdown ?? "");
-    if (String(url).endsWith("/sendRichMessage") && text.includes("PRIVATE generated final") && ++sends <= 2) {
+    if (String(url).endsWith("/sendRichMessage") && text.includes("PRIVATE generated final") && ++sends <= 4) {
       throw new Error(`PRIVATE synthetic provider body https://api.telegram.org/bot${config.token}/sendRichMessage ${config.groqKey} ${config.elevenKey}`, { cause: { code: "UND_ERR_SOCKET" } });
     }
     return response;
@@ -1298,8 +1298,8 @@ test("durable final failure and its separately acknowledged warning share reply 
   assert.notEqual(warning.delivery, failed.delivery);
   assert.ok(records.some(r => r.phase === "generated" && r.reply === failed.reply && r.outcome === "not_applicable"));
   assert.ok(!records.some(r => r.phase === "sent" && r.operation === "reply"));
-  assert.equal(sends, 2, "two uncertain final attempts, never a third replay");
-  assert.deepEqual(records.filter(r => r.operation === "reply").map(r => r.phase), ["generated", "settled", "send_attempt", "api_attempt", "api_failed", "api_attempt", "api_failed", "send_failed"]);
+  assert.equal(sends, 4, "four uncertain final attempts, never a fifth replay");
+  assert.deepEqual(records.filter(r => r.operation === "reply").map(r => r.phase), ["generated", "settled", "send_attempt", "api_attempt", "api_failed", "api_attempt", "api_failed", "api_attempt", "api_failed", "api_attempt", "api_failed", "send_failed"]);
   assert.deepEqual(records.filter(r => r.operation === "warning").map(r => r.phase), ["send_attempt", "api_attempt", "api_ack", "sent"]);
   assert.equal(h.notices.length, 1, "real delivery failure still reaches the UI");
   assert.match(h.notices[0], /TG_TRANSPORT_FAILED.*Delivery outcome unknown/);

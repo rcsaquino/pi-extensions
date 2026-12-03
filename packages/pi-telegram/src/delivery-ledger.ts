@@ -2,24 +2,24 @@ import { randomUUID } from "node:crypto";
 import { persistRecords, readRecords } from "./delivery-ledger-storage.ts";
 export { LEDGER_SLOTS, LEDGER_RECORD_BYTES, LEDGER_RETENTION_MS, LEDGER_BYTES } from "./delivery-ledger-storage.ts";
 const phases = ["generated", "settled", "cancelled", "suppressed", "send_attempt", "api_attempt", "api_ack", "api_rejected", "api_failed", "sent", "send_failed"] as const;
-const operations = ["reply", "warning", "attachment", "voice", "notice", "incoming", "service"] as const;
+const operations = ["reply", "warning", "attachment", "voice", "incoming", "service"] as const;
 const outcomes = ["not_applicable", "pending", "acknowledged", "rejected", "unknown", "suppressed"] as const;
-const reasons = ["foreign_input", "unowned_user_start", "custom_interruption", "context_revoked", "owner_session_or_allowlist_changed", "outcome_unknown", "navigation_or_shutdown", "route_expired", "queue_full", "start_failed", "start_watchdog", "voice_only", "empty_final", "agent_aborted", "agent_error", "local_refusal", "local_failure"] as const;
+const reasons = ["foreign_input", "unowned_user_start", "custom_interruption", "context_revoked", "owner_session_or_allowlist_changed", "outcome_unknown", "navigation_or_shutdown", "start_watchdog", "voice_only", "empty_final", "agent_aborted", "agent_error", "local_refusal", "local_failure"] as const;
 export const methods = ["sendMessage", "sendRichMessage", "sendDocument", "sendPhoto", "sendVideo", "sendVoice", "sendMediaGroup", "getUpdates", "getMe", "getWebhookInfo", "deleteMyCommands", "sendChatAction", "getFile", "download", "transcribe", "generateSpeech", "other"] as const;
 const transportCodes = ["TG_TRANSPORT_CANCELLED", "TG_TRANSPORT_TIMEOUT", "TG_TRANSPORT_FAILED", "TG_TRANSPORT_RESPONSE"] as const;
 const causeCodes = ["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ECONNRESET", "ECONNABORTED", "ETIMEDOUT", "EPIPE", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "UND_ERR_SOCKET", "CERT_HAS_EXPIRED", "CERT_NOT_YET_VALID", "DEPTH_ZERO_SELF_SIGNED_CERT", "SELF_SIGNED_CERT_IN_CHAIN", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "ERR_TLS_CERT_ALTNAME_INVALID", "ERR_SSL_WRONG_VERSION_NUMBER", "unknown"] as const;
 export type CauseCode = typeof causeCodes[number];
 export interface DeliveryRecord {
   v: 1; at: number; event: string; writer?: string; sequence?: number; phase: typeof phases[number]; operation: typeof operations[number]; outcome: typeof outcomes[number];
-  reply?: string; delivery?: string; parent?: string; notice?: string; revision?: number;
+  reply?: string; delivery?: string; parent?: string; revision?: number;
   method?: typeof methods[number]; attempt?: number; chunk?: number; chunks?: number; album?: number;
   reason?: typeof reasons[number]; code?: typeof transportCodes[number]; cause?: CauseCode;
   rejection?: "rate_limit" | "authentication" | "access" | "conflict" | "other";
 }
-export type DeliveryContext = Pick<DeliveryRecord, "reply" | "delivery" | "parent" | "notice" | "revision" | "operation">;
+export type DeliveryContext = Pick<DeliveryRecord, "reply" | "delivery" | "parent" | "revision" | "operation">;
 export type DeliveryEvent = Omit<DeliveryRecord, "v" | "at" | "event" | "writer" | "sequence">;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-const allowedKeys = new Set(["v", "at", "event", "writer", "sequence", "phase", "operation", "outcome", "reply", "delivery", "parent", "notice", "revision", "method", "attempt", "chunk", "chunks", "album", "reason", "code", "cause", "rejection"]);
+const allowedKeys = new Set(["v", "at", "event", "writer", "sequence", "phase", "operation", "outcome", "reply", "delivery", "parent", "revision", "method", "attempt", "chunk", "chunks", "album", "reason", "code", "cause", "rejection"]);
 const enums: Record<string, readonly string[]> = { phase: phases, operation: operations, outcome: outcomes, method: methods, reason: reasons, code: transportCodes, cause: causeCodes, rejection: ["rate_limit", "authentication", "access", "conflict", "other"] };
 /** Strict projection is shared by writes and reads. Never stringify caller objects or raw exceptions. */
 function record(value: unknown): DeliveryRecord {
@@ -31,7 +31,7 @@ function record(value: unknown): DeliveryRecord {
     const item = descriptor.value;
     if (item === undefined) continue;
     if (enums[key]) { if (typeof item !== "string" || !enums[key].includes(item)) throw new Error(); }
-    else if (["reply", "delivery", "parent", "notice", "event", "writer"].includes(key)) { if (typeof item !== "string" || !uuid.test(item)) throw new Error(); }
+    else if (["reply", "delivery", "parent", "event", "writer"].includes(key)) { if (typeof item !== "string" || !uuid.test(item)) throw new Error(); }
     else if (key === "v") { if (item !== 1) throw new Error(); }
     else if (typeof item !== "number" || !Number.isSafeInteger(item) || item < 0 || (!["at", "sequence"].includes(key) && item > 1_000_000)) throw new Error();
     out[key] = item;
@@ -55,18 +55,18 @@ export function transportCause(error: unknown): CauseCode {
   return "unknown";
 }
 
-export interface LedgerQuery { reply?: string; notice?: string; delivery?: string; limit?: number }
+export interface LedgerQuery { reply?: string; delivery?: string; limit?: number }
 export interface LedgerView { state: "ok" | "missing" | "unavailable"; records: DeliveryRecord[]; skipped: number; truncated: boolean; auditComplete: false }
 export async function readDeliveryLedger(path: string, query: LedgerQuery = {}, now = Date.now()): Promise<LedgerView> {
   const view: LedgerView = { state: "ok", records: [], skipped: 0, truncated: false, auditComplete: false };
   try {
-    for (const key of ["reply", "notice", "delivery"] as const) {
+    for (const key of ["reply", "delivery"] as const) {
       const value = query[key]; if (value !== undefined && !uuid.test(value)) throw new Error();
     }
     const limit = query.limit ?? 100;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error();
     const result = await readRecords(path, record, now);
-    view.records = result.records.filter(item => !["reply", "notice", "delivery"].some(key => query[key as keyof LedgerQuery] !== undefined && query[key as keyof LedgerQuery] !== item[key as keyof DeliveryRecord]));
+    view.records = result.records.filter(item => !["reply", "delivery"].some(key => query[key as keyof LedgerQuery] !== undefined && query[key as keyof LedgerQuery] !== item[key as keyof DeliveryRecord]));
     view.skipped = result.skipped;
     view.truncated = result.truncated || view.records.length > limit; view.records = view.records.slice(-limit);
   } catch (e) { view.state = (e as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unavailable"; view.records = []; }

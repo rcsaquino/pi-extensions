@@ -20,7 +20,7 @@ Install dependencies only when needed. Node `>=26.12.0 <27` and coding-agent `>=
 ## Module boundaries
 
 - `index.ts`: registers lifecycle hooks, `/idle-compact`, the internal `/idle-compact-rotate` command, session-handoff dispatch, and neutral provider admission.
-- `controller.mjs`: 60-minute timer, 100,000-token admission, generation/history invalidation, native compaction, and held-lease cleanup.
+- `controller.mjs`: 60-minute timer, 100,000-token and new-user-turn admission, generation/history invalidation, native compaction, and held-lease cleanup.
 - `rotation.mjs`: compaction payload capture, retained-tail projection, and seeding the replacement session.
 - `background.mjs`: optional neutral provider contract with session/global scope, bounded status validation, and standalone admission without foreign runtime files.
 - `scripts/no-network.mjs`: test-process preload only; never a runtime dependency.

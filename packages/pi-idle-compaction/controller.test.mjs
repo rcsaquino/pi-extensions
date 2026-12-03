@@ -12,7 +12,9 @@ function setup(backgroundIdle = async () => true, options = {}) {
     sessionManager: { getLeafId: () => id, getBranch: () => branch },
     compact: options => calls.push(options),
   };
-  const c = createIdleCompactor({ backgroundIdle, ...options,
+  const c = createIdleCompactor({
+    acquireBackgroundLease: async () => (await backgroundIdle()) ? { release: async () => {} } : undefined,
+    ...options,
     setTimer: (fn, ms) => { assert.equal(ms, IDLE_MS); timers.set(++next, fn); return next; },
     clearTimer: key => timers.delete(key),
   });
@@ -176,4 +178,36 @@ test('a throwing host getter skips compaction instead of crashing the process', 
     assert.equal(s.calls.length, 0);
     assert.match(s.c.status(), /idle check failed/);
   } finally { process.off('unhandledRejection', onRejection); }
+});
+
+// A rotated session is seeded with a compaction entry plus the copied tail. The copied
+// assistants keep the parent's usage, so Pi reports a large context for a small session
+// and its own compaction cannot find a user-turn cut point after the seed.
+const seedAt = '2026-12-02T15:13:16.013Z';
+const seeded = (extra = []) => [
+  { type: 'compaction', timestamp: seedAt },
+  { type: 'message', message: { role: 'assistant' }, timestamp: seedAt },
+  ...extra,
+];
+
+test('a freshly seeded session never requests compaction', async () => {
+  const s = setup(); s.set({ tokens: 237_000, branch: seeded() });
+  s.c.settled(s.ctx); await s.fire();
+  assert.equal(s.calls.length, 0, 'without a user turn Pi has nothing to cut at');
+  assert.match(s.c.status(), /no new user turn/);
+});
+
+test('a copied user message from before the seed does not count as a new turn', async () => {
+  const s = setup();
+  s.set({ tokens: 237_000, branch: seeded([{ type: 'message', message: { role: 'user' }, timestamp: '2026-12-02T14:00:00.000Z' }]) });
+  s.c.settled(s.ctx); await s.fire();
+  assert.equal(s.calls.length, 0);
+});
+
+test('a user turn after the seed admits compaction', async () => {
+  const s = setup();
+  s.set({ tokens: 237_000, id: 'after-seed',
+    branch: seeded([{ type: 'message', message: { role: 'user' }, timestamp: '2026-12-03T04:23:36.281Z' }]) });
+  s.c.settled(s.ctx); await s.fire();
+  assert.equal(s.calls.length, 1);
 });

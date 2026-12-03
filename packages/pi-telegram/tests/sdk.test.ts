@@ -157,7 +157,7 @@ test("actual Pi SDK consumes Telegram inputs, hides intermediate tool turns, sen
     });
   };
   const settings = SettingsManager.inMemory({ packages: [], defaultTools: ["verify_fixture", "telegram_send"], defaultProvider: provider, defaultModel: model.id,
-    retry: { enabled: false }, compaction: { enabled: false }, cacheWarming: "off", enableInstallTelemetry: false, enableAnalytics: false });
+    retry: { enabled: false }, compaction: { enabled: false }, cacheWarming: "off", enableAnalytics: false });
   const loader = new DefaultResourceLoader({ cwd: root, agentDir, settingsManager: settings, noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
     additionalExtensionPaths: [resolve(import.meta.dirname, "../index.ts")], extensionFactories: [fake] });
   let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;

@@ -78,7 +78,7 @@ async function fixture(t: test.TestContext, mode: Mode) {
       return stream;
     } });
   };
-  const settings = SettingsManager.inMemory({ packages: [], defaultTools: ["context_fixture"], retry: { enabled: false }, compaction: { enabled: false }, cacheWarming: "off", enableInstallTelemetry: false });
+  const settings = SettingsManager.inMemory({ packages: [], defaultTools: ["context_fixture"], retry: { enabled: false }, compaction: { enabled: false }, cacheWarming: "off" });
   const loader = new DefaultResourceLoader({ cwd: root, agentDir, settingsManager: settings, noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
     additionalExtensionPaths: [resolve(import.meta.dirname, "../index.ts")], extensionFactories: [fake] });
   t.after(async () => {

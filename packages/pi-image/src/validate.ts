@@ -50,9 +50,6 @@ export function validateSize(size: unknown): string | undefined {
 
 export interface ReferenceImage {
   dataUrl: string;
-  mime: string;
-  bytes: number;
-  filename: string;
 }
 
 const directoryFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
@@ -97,7 +94,7 @@ async function readBounded(file: FileHandle, maxBytes: number): Promise<Buffer> 
 }
 
 /** Read a workspace-contained reference without following a swapped symlink or renaming its parent. */
-async function readReferenceFile(root: string, candidate: string, maxBytes: number): Promise<{ path: string; data: Buffer }> {
+async function readReferenceFile(root: string, candidate: string, maxBytes: number): Promise<Buffer> {
   let base: string, resolved: string;
   try {
     base = await realpath(root);
@@ -116,7 +113,7 @@ async function readReferenceFile(root: string, candidate: string, maxBytes: numb
       const data = await readBounded(handle, maxBytes);
       const again = await realpath(resolve(base, candidate)).catch(() => undefined);
       if (again !== resolved) throw new SafeError("Reference image changed during read.");
-      return { path: resolved, data };
+      return data;
     } catch (error) {
       if (error instanceof SafeError) throw error;
       throw outsideWorkspace;
@@ -143,7 +140,7 @@ async function readReferenceFile(root: string, candidate: string, maxBytes: numb
     } finally {
       await current.close();
     }
-    return { path: resolved, data };
+    return data;
   } catch (error) {
     if (error instanceof SafeError) throw error;
     throw outsideWorkspace;
@@ -162,14 +159,13 @@ export async function readReferenceImages(cwd: string, paths: unknown): Promise<
   let total = 0;
   for (const entry of paths) {
     if (typeof entry !== "string" || !entry.trim()) throw new SafeError("Reference image paths must be non-empty strings.");
-    const file = await readReferenceFile(cwd, entry.trim(), MAX_REFERENCE_BYTES);
-    const data = file.data;
+    const data = await readReferenceFile(cwd, entry.trim(), MAX_REFERENCE_BYTES);
     if (!data.length) throw new SafeError("Reference images are limited to 20 MB each.");
     if (total + data.length > MAX_REFERENCE_TOTAL_BYTES) throw new SafeError("Reference images are limited to 32 MB in total.");
     total += data.length;
     const mime = detectImageMime(data);
     if (!mime) throw new SafeError("Reference images must be PNG, JPEG, WebP, or GIF files.");
-    images.push({ dataUrl: `data:${mime};base64,${data.toString("base64")}`, mime, bytes: data.length, filename: basename(file.path) });
+    images.push({ dataUrl: `data:${mime};base64,${data.toString("base64")}` });
   }
   return images;
 }

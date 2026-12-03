@@ -90,10 +90,9 @@ test('five independent identities use the scoped names only where needed', () =>
   }
 });
 
-test('memoria advances the public 0.3.1 baseline', () => {
+test('memoria does not regress the published 0.6.0 baseline', () => {
   const memory = packages.find(pkg => pkg.directory === 'pi-memoria').data;
-  const [major, minor, patch] = memory.version.split('.').map(Number);
-  assert.ok(major > 0 || minor > 3 || (minor === 3 && patch > 1), 'Do not regress the public memoria release');
+  assert.ok(compareVersions(memory.version, '0.6.0') >= 0, 'Do not regress the public memoria release');
 });
 
 test('packages are public, MIT-licensed and point to the correct monorepo directory', () => {

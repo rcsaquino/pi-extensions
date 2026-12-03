@@ -3,8 +3,7 @@ const MIN_TOKENS = 100_000;
 
 // Pure timer controller; Pi owns summarization, retained history, and prompts.
 // A background admission lease is held through compaction, not merely sampled.
-export function createIdleCompactor({ backgroundIdle = async _ctx => false,
-  acquireBackgroundLease = undefined, onCompacted = undefined, delay = IDLE_MS,
+export function createIdleCompactor({ acquireBackgroundLease = undefined, onCompacted = undefined, delay = IDLE_MS,
   setTimer = setTimeout, clearTimer = clearTimeout }) {
   let timer, generation = 0, context, enabled = true, suspended = false;
   let attemptedLeaf, activeLease, state = 'waiting for a settled turn';
@@ -24,8 +23,22 @@ export function createIdleCompactor({ backgroundIdle = async _ctx => false,
     }
     return false;
   };
+  // Pi's manual compaction needs a user-turn cut point after the latest compaction.
+  // A freshly rotated session has none: its copied tail predates the seed, while the
+  // inherited assistant usage still reports the parent's pre-compaction context size.
+  const hasFreshUserTurn = ctx => {
+    const branch = ctx.sessionManager.getBranch();
+    let seed;
+    for (let i = branch.length - 1; i >= 0; i--) {
+      if (branch[i].type === 'compaction') { seed = branch[i]; break; }
+    }
+    if (!seed) return true;
+    const seedAt = Date.parse(seed.timestamp) || 0;
+    return branch.some(entry => entry.type === 'message' && entry.message?.role === 'user' &&
+      (Date.parse(entry.timestamp) || 0) > seedAt);
+  };
   const eligible = ctx => enabled && !suspended && !activeLease && ctx.isIdle() &&
-    !ctx.hasPendingMessages() && hasNewMessages(ctx) &&
+    !ctx.hasPendingMessages() && hasNewMessages(ctx) && hasFreshUserTurn(ctx) &&
     leaf(ctx) !== attemptedLeaf &&
     Number.isFinite(ctx.getContextUsage()?.tokens) &&
     ctx.getContextUsage().tokens >= MIN_TOKENS;
@@ -50,12 +63,11 @@ export function createIdleCompactor({ backgroundIdle = async _ctx => false,
 
   const attempt = async (ctx, version) => {
     if (version !== generation) return;
-    if (!eligible(ctx)) { state = `skipped: busy, unchanged, or below ${MIN_TOKENS} tokens`; return; }
+    if (!eligible(ctx)) { state = `skipped: busy, unchanged, below ${MIN_TOKENS} tokens, or no new user turn`; return; }
     const originalLeaf = leaf(ctx);
     let admitted;
     try {
       if (acquireBackgroundLease) admitted = await acquireBackgroundLease(ctx);
-      else if (await backgroundIdle(ctx)) admitted = { release: async () => {} };
     } catch { /* Unknown background state fails closed. */ }
     const lease = admitted && typeof admitted.release === 'function' ? manageLease(admitted) : undefined;
     if (version !== generation) { await lease?.release(); return; }

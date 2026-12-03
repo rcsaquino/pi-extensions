@@ -22,6 +22,8 @@ const preConnectCauses: ReadonlySet<CauseCode> = new Set([
 ]);
 /** A short stall should not lose a final; each delay starts a fresh connect attempt. */
 const preConnectRetryDelays = [1_000, 4_000, 10_000] as const;
+/** An ambiguous text final may duplicate; the operator prefers that to silence. */
+const ambiguousTextRetryLimit = 3;
 
 export interface TgFile {
   file_id: string;
@@ -170,7 +172,7 @@ export class TelegramApi {
     const outgoing = ["sendMessage", "sendRichMessage", "sendDocument", "sendPhoto", "sendVideo", "sendVoice", "sendMediaGroup"].includes(method);
     const base = { ...(outgoing ? this.context(context) : { operation: "incoming" as const }), method: methods.includes(method as typeof methods[number]) ? method as typeof methods[number] : "other" as const,
       chunk, chunks, album };
-    let ambiguousTextRetried = false;
+    let ambiguousTextRetries = 0;
     for (let attempt = 0; ; attempt++) {
       let rejected = false;
       try {
@@ -213,20 +215,21 @@ export class TelegramApi {
           await delay(this.retryDelays[attempt], undefined, { signal });
           continue;
         }
-        // A single text final is safe to retry once when the outcome is ambiguous. The operator
-        // accepts a possible duplicate over an uncertain missing message. Chunked sends and
-        // attachments keep the no-replay policy because a duplicate would be partial or large.
-        const retryAmbiguousText = !ambiguousTextRetried && !signal.aborted && chunks === 1 &&
+        // A single text final may retry a bounded number of times when the outcome is ambiguous.
+        // The operator accepts a possible duplicate over an uncertain missing message. Chunked
+        // sends and attachments keep the no-replay policy because a duplicate would be partial
+        // or large. Last-delay reuse keeps short injected schedules (tests) from stalling.
+        const retryAmbiguousText = ambiguousTextRetries < ambiguousTextRetryLimit && !signal.aborted && chunks === 1 &&
           (method === "sendRichMessage" || method === "sendMessage") &&
           error instanceof TransportFailure && error.code === "TG_TRANSPORT_FAILED" &&
           error.deliveryOutcome === "unknown";
         if (retryAmbiguousText) {
-          ambiguousTextRetried = true;
           try {
-            await delay(this.retryDelays[0] ?? 1_000, undefined, { signal });
+            await delay(this.retryDelays[ambiguousTextRetries] ?? this.retryDelays.at(-1) ?? 1_000, undefined, { signal });
           } catch {
             throw error;
           }
+          ambiguousTextRetries++;
           continue;
         }
         throw error;

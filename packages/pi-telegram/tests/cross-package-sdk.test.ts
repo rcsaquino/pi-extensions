@@ -66,7 +66,7 @@ async function fixture(t: test.TestContext) {
     } });
   };
   const settings = SettingsManager.inMemory({ packages: [], defaultTools: ["synthetic_notice"], defaultProvider: provider, defaultModel: model.id,
-    retry: { enabled: false }, compaction: { enabled: false }, cacheWarming: "off", enableAnalytics: false, enableInstallTelemetry: false });
+    retry: { enabled: false }, compaction: { enabled: false }, cacheWarming: "off", enableAnalytics: false });
   const loader = new DefaultResourceLoader({ cwd: root, agentDir, settingsManager: settings, noExtensions: true, noSkills: true, noThemes: true,
     noPromptTemplates: true, noContextFiles: true,
     additionalExtensionPaths: [resolve(import.meta.dirname, "../index.ts")], extensionFactories: [producer] });

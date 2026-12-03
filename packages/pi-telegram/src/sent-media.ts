@@ -46,8 +46,7 @@ export class SentMediaRegistry {
     this.entries.clear();
     try {
       const raw = JSON.parse(await readFile(this.path, "utf8")) as unknown;
-      const list = Array.isArray(raw) ? raw
-        : raw && typeof raw === "object" && Array.isArray((raw as { entries?: unknown }).entries) ? (raw as { entries: unknown[] }).entries : [];
+      const list = raw && typeof raw === "object" && Array.isArray((raw as { entries?: unknown }).entries) ? (raw as { entries: unknown[] }).entries : [];
       for (const value of list) {
         const entry = parse(value);
         if (entry) this.entries.set(key(entry.chat, entry.message), entry);

@@ -248,7 +248,7 @@ test("an ambiguous single text final retries once and can succeed", async () => 
   assert.equal(count, 2, "a single ambiguous text send gets exactly one retry");
 });
 
-test("an ambiguous single text final retries once then reports the unknown outcome safely", async () => {
+test("an ambiguous single text final retries up to three times then reports the unknown outcome safely", async () => {
   let count = 0;
   const api = new TelegramApi(config, async () => { count++; throw new Error(`network down ${config.token} https://private.example/path`, { cause: { code: "ECONNRESET" } }); }, undefined, [0]);
   await assert.rejects(api.sendText(123, "hello", signal), error => {
@@ -259,7 +259,7 @@ test("an ambiguous single text final retries once then reports the unknown outco
     assert.ok(!(error as Error).message.includes("deadline elapsed"));
     return true;
   });
-  assert.equal(count, 2, "the retry is bounded to one extra attempt");
+  assert.equal(count, 4, "the retry is bounded to three extra attempts");
 });
 
 test("a multi-chunk text send is never retried after an ambiguous failure", async () => {

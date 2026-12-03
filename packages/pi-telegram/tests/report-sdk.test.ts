@@ -78,7 +78,7 @@ async function fixture(t: test.TestContext) {
     } });
   };
   const settings = SettingsManager.inMemory({ packages: [], defaultTools: ["telegram_send"], defaultProvider: provider, defaultModel: model.id,
-    retry: { enabled: false }, compaction: { enabled: false }, cacheWarming: "off", enableAnalytics: false, enableInstallTelemetry: false });
+    retry: { enabled: false }, compaction: { enabled: false }, cacheWarming: "off", enableAnalytics: false });
   const loader = new DefaultResourceLoader({ cwd: root, agentDir, settingsManager: settings, noExtensions: true, noSkills: true, noThemes: true,
     noPromptTemplates: true, noContextFiles: true, extensionFactories: [fake, telegram] });
   await loader.reload(); assert.deepEqual(loader.getExtensions().errors, []);

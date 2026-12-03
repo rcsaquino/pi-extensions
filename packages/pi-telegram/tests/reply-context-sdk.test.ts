@@ -73,7 +73,7 @@ test("real file-loader/poll/prepare/submission/SDK path includes bounded referen
   const model: Model<Api> = { id: "inert", name: "Inert reply fixture", provider, api: "telegram-reply-fake", baseUrl: "http://127.0.0.1",
     reasoning: false, input: ["text", "image"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 1000 };
   const settings = SettingsManager.inMemory({ packages: [], defaultTools: ["reply_gate"], retry: { enabled: true, maxRetries: 1, baseDelayMs: 1, maxAgentDelayMs: 1 },
-    compaction: { enabled: false }, cacheWarming: "off", enableInstallTelemetry: false, enableAnalytics: false });
+    compaction: { enabled: false }, cacheWarming: "off", enableAnalytics: false });
   const loader = new DefaultResourceLoader({ cwd: root, agentDir, settingsManager: settings, noExtensions: true, noSkills: true, noThemes: true,
     noPromptTemplates: true, noContextFiles: true, additionalExtensionPaths: [resolve(import.meta.dirname, "../index.ts")], extensionFactories: [pi => {
       pi.registerTool({ name: "reply_gate", label: "Gate", description: "Synthetic gate", parameters: Type.Object({}), async execute() {

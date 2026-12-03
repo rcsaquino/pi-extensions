@@ -40,7 +40,7 @@ All of the following must be true:
 
 1. A **60-minute idle timer** has elapsed in a TUI/RPC host.
 2. Estimated context is at least **100,000 tokens**.
-3. New user/assistant history exists since the last compaction, and this history leaf has not already been attempted.
+3. New user/assistant history exists since the last compaction, including a user turn newer than that compaction, and this history leaf has not already been attempted.
 4. The parent is idle, with no pending messages.
 5. Supported background admission checks are healthy and idle.
 6. Those conditions still hold after asynchronous checks.

@@ -41,7 +41,7 @@ test("real SDK image normalization preserves admitted reply ownership, queues, s
   const model: Model<Api> = { id: "inert", name: "Inert image model", provider, api: "telegram-image-fake", baseUrl: "http://127.0.0.1",
     reasoning: false, input: ["text", "image"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 1000 };
   const settings = SettingsManager.inMemory({ packages: [], defaultTools: ["image_gate"], retry: { enabled: false }, compaction: { enabled: false },
-    cacheWarming: "off", enableInstallTelemetry: false, enableAnalytics: false });
+    cacheWarming: "off", enableAnalytics: false });
   const loader = new DefaultResourceLoader({ cwd: root, agentDir, settingsManager: settings, noExtensions: true, noSkills: true, noThemes: true,
     noPromptTemplates: true, noContextFiles: true, extensionFactories: [pi => {
       pi.on("session_start", (_event, ctx: ExtensionContext) => {

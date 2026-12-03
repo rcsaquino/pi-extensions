@@ -67,7 +67,7 @@ test("v1 and v2 stores are rejected without modification", async t => {
     const dir = await temporary(t), path = join(dir, `v${version}.sqlite`);
     const db = new MemoryDatabase(path); db.add({ content: `Version ${version} fact` }); db.close();
     const raw = new DatabaseSync(path);
-    raw.exec("DROP INDEX memories_content; DROP TABLE hot_memories; DROP TABLE app_meta; PRAGMA user_version=1; PRAGMA application_id=0;");
+    raw.exec("DROP TABLE profile_fts; DROP TABLE profile_memories; DROP INDEX memories_content; DROP TABLE hot_memories; DROP TABLE app_meta; PRAGMA user_version=1; PRAGMA application_id=0;");
     if (version === 2) raw.exec("CREATE INDEX memories_content ON memories(content); PRAGMA user_version=2;");
     raw.close();
     await unchanged(path, () => new MemoryDatabase(path));

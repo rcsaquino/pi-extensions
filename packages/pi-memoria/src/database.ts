@@ -9,7 +9,14 @@ import {
   buildHotSnapshot, fitHotMemory, hotCapacityError, newHotId, renderHotMemory,
   type HotAddResult, type HotDeleteResult, type HotEditResult, type HotMemory, type HotSnapshot,
 } from "./hot-memory.ts";
-import { chunk, excerpt, HOT_LIMIT, integer, MEMORY_LIMIT, nonempty, tags as validateTags } from "./text.ts";
+import {
+  buildProfileSnapshot, newProfileId, profileCapacityError, renderProfileMemory,
+  type ProfileAddResult, type ProfileDeleteResult, type ProfileEditResult, type ProfileMemory, type ProfileSnapshot,
+} from "./profile-memory.ts";
+import {
+  excerpt, ENTRY_LIMIT, HOT_LIMIT, integer, nonempty,
+  PROFILE_LIMIT, SOURCE_LIMIT, tags as validateTags,
+} from "./text.ts";
 
 const MAX_SESSION_ROOTS = 100;
 
@@ -34,12 +41,12 @@ interface Row { [key: string]: unknown }
 
 function validatedInput(input: MemoryInput, preserveWhitespace = false): Required<MemoryInput> {
   const content = preserveWhitespace ? input.content : nonempty(input.content, "content");
-  if (!content.length || content.length > MEMORY_LIMIT || content.includes("\0")) {
-    throw new ExpectedError("invalid_input", `content must contain 1–${MEMORY_LIMIT} characters and no NUL bytes.`, { field: "content" });
+  if (!content.length || content.length > ENTRY_LIMIT || content.includes("\0")) {
+    throw new ExpectedError("invalid_input", `content must contain 1–${ENTRY_LIMIT} characters and no NUL bytes.`, { field: "content" });
   }
   return {
     content, tags: validateTags(input.tags),
-    source: input.source ? nonempty(input.source, "source", 2_000) : "",
+    source: input.source ? nonempty(input.source, "source", SOURCE_LIMIT) : "",
   };
 }
 
@@ -58,27 +65,42 @@ function hotMemory(row: Row): HotMemory {
   };
 }
 
+function profileMemory(row: Row): ProfileMemory {
+  return {
+    id: String(row.id), content: String(row.content), position: Number(row.position),
+    created_at: String(row.created_at), updated_at: String(row.updated_at), revision: Number(row.revision),
+  };
+}
+
 export interface LongTermSearchRow extends Memory {
   store: "long_term";
-  content_characters: number;
   content_clipped: boolean;
 }
 
 export interface HotSearchRow extends HotMemory {
   store: "hot";
-  tags: string[];
-  source: string;
-  content_characters: number;
   content_clipped: boolean;
 }
 
-export type SearchRow = LongTermSearchRow | HotSearchRow;
+export interface ProfileSearchRow extends ProfileMemory {
+  store: "profile";
+  content_clipped: boolean;
+}
+
+export type SearchRow = LongTermSearchRow | HotSearchRow | ProfileSearchRow;
 
 function hotSearchRow(entry: HotMemory, terms: string[], trimmed: string): HotSearchRow {
   return {
-    ...entry, store: "hot", tags: [], source: "hot-memory",
+    ...entry, store: "hot",
     content: excerpt(entry.content, terms[0] ?? trimmed),
-    content_characters: entry.content.length,
+    content_clipped: entry.content.length > 600,
+  };
+}
+
+function profileSearchRow(entry: ProfileMemory, terms: string[], trimmed: string): ProfileSearchRow {
+  return {
+    ...entry, store: "profile",
+    content: excerpt(entry.content, terms[0] ?? trimmed),
     content_clipped: entry.content.length > 600,
   };
 }
@@ -193,16 +215,9 @@ export class MemoryDatabase {
   private archiveRows(entries: { id: string; content: string }[], sourcePath: string): string[] {
     return entries.map((entry) => {
       const id = `m_archive_${createHash("sha256").update(entry.id + "\0" + entry.content).digest("hex").slice(0, 24)}`;
-      // Oversized hand-written bullets are preserved in complete, bounded pieces.
-      const parts: string[] = [];
-      for (let offset = 0; offset < entry.content.length;) {
-        const part = chunk(entry.content, offset, 19_000);
-        parts.push(part.text);
-        offset = part.next_text_offset ?? entry.content.length;
-      }
-      parts.forEach((content, index) => this.insert(parts.length === 1 ? id : `${id}_${index + 1}`, validatedInput({
-        content, tags: ["hot-archive"], source: `${sourcePath}#${entry.id}${parts.length === 1 ? "" : ` (part ${index + 1}/${parts.length})`}`,
-      }, true), true));
+      this.insert(id, validatedInput({
+        content: entry.content, tags: ["hot-archive"], source: `${sourcePath}#${entry.id}`,
+      }, true), true);
       return id;
     });
   }
@@ -221,7 +236,7 @@ export class MemoryDatabase {
       this.checkRevision(previous, expectedRevision);
       const content = changes.content === undefined ? previous.content : nonempty(changes.content, "content");
       const tags = changes.tags === undefined ? previous.tags : validateTags(changes.tags);
-      const source = changes.source === undefined ? previous.source : changes.source ? nonempty(changes.source, "source", 2_000) : "";
+      const source = changes.source === undefined ? previous.source : changes.source ? nonempty(changes.source, "source", SOURCE_LIMIT) : "";
       this.statement("UPDATE memories SET content=?,tags=?,tag_text=?,source=?,updated_at=?,revision=revision+1 WHERE id=?")
         .run(content, JSON.stringify(tags), tags.join("\n"), source, new Date().toISOString(), id);
       return this.get(id);
@@ -237,7 +252,7 @@ export class MemoryDatabase {
     }));
   }
 
-  private checkRevision(value: Memory, expected?: number): void {
+  private checkRevision(value: { id: string; revision: number }, expected?: number): void {
     if (expected !== undefined && value.revision !== expected) {
       throw new ExpectedError("conflict", `Memory ${value.id} changed (revision ${value.revision}, expected ${expected}). Search again before changing it.`, {
         id: value.id, current_revision: value.revision, expected_revision: expected,
@@ -278,6 +293,7 @@ export class MemoryDatabase {
         created_at: timestamp, updated_at: timestamp, revision: 1,
       };
       const proposed = [...current, entry];
+      if (entry.content.length > ENTRY_LIMIT) throw hotCapacityError("entry_too_large", "add", current, proposed, entry);
       if (renderHotMemory([entry]).length > HOT_LIMIT) throw hotCapacityError("rule_too_large", "add", current, proposed, entry);
       const { kept, evicted } = fitHotMemory(proposed, entry);
       if (renderHotMemory(kept).length > HOT_LIMIT) throw hotCapacityError("cannot_free_space", "add", current, proposed, entry);
@@ -308,6 +324,7 @@ export class MemoryDatabase {
         updated_at: new Date().toISOString(), revision: previous.revision + 1,
       };
       const proposed = current.map((item) => item.id === id ? entry : item);
+      if (entry.content.length > ENTRY_LIMIT) throw hotCapacityError("entry_too_large", "edit", current, proposed, entry);
       if (renderHotMemory([entry]).length > HOT_LIMIT) throw hotCapacityError("rule_too_large", "edit", current, proposed, entry);
       const { kept, evicted } = fitHotMemory(proposed, entry);
       if (renderHotMemory(kept).length > HOT_LIMIT) throw hotCapacityError("cannot_free_space", "edit", current, proposed, entry);
@@ -344,6 +361,112 @@ export class MemoryDatabase {
 
   private deleteHotRow(id: string): void {
     this.statement("DELETE FROM hot_memories WHERE id=?").run(id);
+  }
+
+  private profileEntries(): ProfileMemory[] {
+    return this.statement("SELECT * FROM profile_memories ORDER BY position,id").all().map(profileMemory);
+  }
+
+  profileSnapshot(): ProfileSnapshot {
+    return this.attempt("profile_read", () => buildProfileSnapshot(this.profileEntries()));
+  }
+
+  profileGet(id: string): ProfileMemory {
+    return this.attempt("profile_read", () => {
+      const row = this.statement("SELECT * FROM profile_memories WHERE id=?").get(id);
+      if (!row) throw new ExpectedError("not_found", `Profile memory ${id} does not exist. Search before editing or deleting.`, { id });
+      return profileMemory(row);
+    });
+  }
+
+  profileAdd(content: string): ProfileAddResult {
+    return this.attempt("profile_add", () => this.transaction(() => {
+      const current = this.profileEntries();
+      const existing = current.find((entry) => entry.content === content);
+      if (existing) {
+        return {
+          ...buildProfileSnapshot(current), memory: existing, created: false,
+          note: `Reused existing profile memory ${existing.id}; its content and position were preserved. Use memoria_edit to change it.`,
+        };
+      }
+      const timestamp = new Date().toISOString();
+      const entry: ProfileMemory = {
+        id: newProfileId(), content,
+        position: current.length ? Math.max(...current.map((item) => item.position)) + 1 : 0,
+        created_at: timestamp, updated_at: timestamp, revision: 1,
+      };
+      const proposed = [...current, entry];
+      if (entry.content.length > ENTRY_LIMIT) throw profileCapacityError("entry_too_large", "add", current, proposed, entry);
+      if (renderProfileMemory(proposed).length > PROFILE_LIMIT) throw profileCapacityError("cannot_fit", "add", current, proposed, entry);
+      this.insertProfile(entry);
+      return { ...buildProfileSnapshot(proposed), memory: entry, created: true };
+    }));
+  }
+
+  profileEdit(id: string, content?: string, expectedRevision?: number): ProfileEditResult {
+    return this.attempt("profile_edit", () => this.transaction(() => {
+      const current = this.profileEntries();
+      const index = current.findIndex((entry) => entry.id === id);
+      if (index === -1) throw new ExpectedError("not_found", `Profile memory ${id} does not exist. Search before editing or deleting.`, { id });
+      const previous = current[index]!;
+      this.checkRevision(previous, expectedRevision);
+      if (content !== undefined && content !== previous.content) {
+        const duplicate = current.find((entry) => entry.id !== id && entry.content === content);
+        if (duplicate) {
+          throw new ExpectedError("duplicate_profile_content", `Edit rejected: setting ${id} to that content would duplicate profile memory ${duplicate.id}. Neither entry was changed; keep one entry or choose distinct content.`, { id, existing_id: duplicate.id });
+        }
+      }
+      const entry: ProfileMemory = {
+        ...previous, content: content ?? previous.content,
+        updated_at: new Date().toISOString(), revision: previous.revision + 1,
+      };
+      const proposed = current.map((item) => item.id === id ? entry : item);
+      if (entry.content.length > ENTRY_LIMIT) throw profileCapacityError("entry_too_large", "edit", current, proposed, entry);
+      if (renderProfileMemory(proposed).length > PROFILE_LIMIT) throw profileCapacityError("cannot_fit", "edit", current, proposed, entry);
+      this.updateProfile(entry);
+      return { ...buildProfileSnapshot(proposed), memory: entry };
+    }));
+  }
+
+  profileDelete(id: string, expectedRevision?: number): ProfileDeleteResult {
+    return this.attempt("profile_delete", () => this.transaction(() => {
+      const current = this.profileEntries();
+      const index = current.findIndex((entry) => entry.id === id);
+      if (index === -1) throw new ExpectedError("not_found", `Profile memory ${id} does not exist.`, { id });
+      const deleted = current[index]!;
+      this.checkRevision(deleted, expectedRevision);
+      this.deleteProfileRow(id);
+      return { ...buildProfileSnapshot(current.filter((entry) => entry.id !== id)), deleted };
+    }));
+  }
+
+  private insertProfile(entry: ProfileMemory): void {
+    this.statement("INSERT INTO profile_memories(id,content,position,created_at,updated_at,revision) VALUES(?,?,?,?,?,?)")
+      .run(entry.id, entry.content, entry.position, entry.created_at, entry.updated_at, entry.revision);
+  }
+
+  private updateProfile(entry: ProfileMemory): void {
+    this.statement("UPDATE profile_memories SET content=?,updated_at=?,revision=? WHERE id=?")
+      .run(entry.content, entry.updated_at, entry.revision, entry.id);
+  }
+
+  private deleteProfileRow(id: string): void {
+    this.statement("DELETE FROM profile_memories WHERE id=?").run(id);
+  }
+
+  private profileMatches(trimmed: string, mode: SearchMode, requestedTags: string[], terms: string[]): ProfileMemory[] {
+    if (requestedTags.length) return [];
+    if (!trimmed) return this.profileEntries();
+    const literal = () => this.statement(`SELECT * FROM profile_memories
+      WHERE instr(memoria_fold(content), memoria_fold(?)) > 0 ORDER BY position,id`).all(trimmed).map(profileMemory);
+    if (mode === "literal" || !terms.length) return literal();
+    const fts = mode === "phrase"
+      ? `"${terms.join(" ")}"`
+      : terms.map((term) => `"${term}"*`).join(mode === "all" ? " AND " : " OR ");
+    const rows = this.statement(`SELECT p.* FROM profile_fts JOIN profile_memories p ON p.rowid=profile_fts.rowid
+      WHERE profile_fts MATCH ? ORDER BY bm25(profile_fts),p.position,p.id`).all(fts).map(profileMemory);
+    // Fall back to a substring scan so a stemmed miss does not hide a profile fact.
+    return rows.length ? rows : literal();
   }
 
   private hotMatches(trimmed: string, mode: SearchMode, requestedTags: string[], terms: string[]): HotMemory[] {
@@ -410,7 +533,6 @@ export class MemoryDatabase {
         return {
           ...item, store: "long_term" as const,
           content: excerpt(item.content, terms[0] ?? trimmed),
-          content_characters: item.content.length,
           content_clipped: item.content.length > 600,
         };
       }),
@@ -433,13 +555,18 @@ export class MemoryDatabase {
     const terms = [...new Set((trimmed.match(/[\p{L}\p{N}\p{M}_]+/gu) ?? []).map((term) => term.toLowerCase()))];
 
     const hot = this.hotMatches(trimmed, mode, requestedTags, terms);
+    const profile = this.profileMatches(trimmed, mode, requestedTags, terms);
     const hotPage = hot.slice(offset, offset + limit);
-    const sqliteOffset = Math.max(0, offset - hot.length);
-    const sqliteLimit = limit - hotPage.length;
+    const profileOffset = Math.max(0, offset - hot.length);
+    const profilePage = profile.slice(profileOffset, profileOffset + Math.max(0, limit - hotPage.length));
+    const sqliteOffset = Math.max(0, offset - hot.length - profile.length);
+    const sqliteLimit = limit - hotPage.length - profilePage.length;
     const longTerm = this.searchLongTerm(trimmed, mode, Math.max(1, sqliteLimit), sqliteOffset, requestedTags, terms);
     const sqliteRows = sqliteLimit > 0 ? longTerm.results : [];
-    const sqliteHasMore = longTerm.next_offset !== null || (sqliteLimit === 0 && longTerm.results.length > 0);
-    const hasMore = offset + hotPage.length < hot.length || sqliteHasMore;
+    const sqliteHasMore = longTerm.next_offset !== null || (sqliteLimit <= 0 && longTerm.results.length > 0);
+    const hasMore = offset + hotPage.length < hot.length
+      || profileOffset + profilePage.length < profile.length
+      || sqliteHasMore;
 
     return {
       mode: trimmed ? longTerm.mode : "browse" as const,
@@ -447,11 +574,12 @@ export class MemoryDatabase {
       tags: requestedTags,
       results: [
         ...hotPage.map((entry) => hotSearchRow(entry, terms, trimmed)),
+        ...profilePage.map((entry) => profileSearchRow(entry, terms, trimmed)),
         ...sqliteRows,
       ] as SearchRow[],
       next_offset: hasMore ? offset + limit : null,
       elapsed_ms: Number((performance.now() - start).toFixed(3)),
-      hint: "Use an m_ or h_ id to read a complete memory. Hot results are stored in SQLite and listed first; a tags filter applies to long-term memories only. Try mode=literal for exact substrings, shorter/alternate terms, or query='' to browse memory. For historical claims or uncertain/empty recall, use memoria_sessions; an empty keyword result does not prove absence.",
+      hint: "Use an m_, h_, or p_ id to read a complete memory. Hot results are listed first, then profile, then long-term. A tags filter applies to long-term memories only. Try mode=literal for exact substrings, shorter/alternate terms, or query='' to browse memory. For historical claims or uncertain/empty recall, use memoria_sessions; an empty keyword result does not prove absence.",
     };
   }
 

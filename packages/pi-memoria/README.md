@@ -9,11 +9,11 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-3178c6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![MIT license](https://img.shields.io/badge/license-MIT-yellow?style=flat-square)](LICENSE)
 
-[How it works](#how-it-works) • [Installation](#installation) • [Hot memory](#hot-memory) • [Tools](#tools) • [Configuration](#configuration) • [Performance](#performance) • [Support](#support-and-contact)
+[How it works](#how-it-works) • [Installation](#installation) • [Hot memory](#hot-memory) • [Profile memory](#profile-memory) • [Tools](#tools) • [Configuration](#configuration) • [Performance](#performance) • [Support](#support-and-contact)
 
 </div>
 
-pi-memoria gives Pi one memory shared across every project: instructions that must apply from the first message go in a capped hot-memory table in `memoria.sqlite`, everything else lives in SQLite with FTS5, and past conversations stay searchable through ripgrep. Five tools, local storage only. No embeddings, no network calls, no background model work.
+pi-memoria gives Pi one memory shared across every project: instructions that must apply from the first message go in a capped hot-rules table, durable facts about the user go in a capped profile table, everything else lives in SQLite with FTS5, and past conversations stay searchable through ripgrep. Five tools, local storage only. No embeddings, no network calls, no background model work.
 
 ## Requirements
 
@@ -54,12 +54,15 @@ pi -e /absolute/path/to/pi-extensions/packages/pi-memoria/index.ts
 | Store | What belongs there | How it is retrieved |
 |---|---|---|
 | SQLite hot table | Instructions that must apply before any retrieval cue appears | Injected before every user prompt and stored in `memoria.sqlite` |
-| SQLite + FTS5 | Preferences, facts, decisions, names, conventions | `memoria_search` |
+| SQLite profile table | Durable facts about the user that shape most sessions | Injected before every prompt after the hot rules and stored in `memoria.sqlite` |
+| SQLite + FTS5 | Everything else: decisions, names, conventions, one-off preferences | `memoria_search` |
 | Original Pi JSONL sessions | What was actually said, including old branches and pre-compaction messages | `memoria_sessions`, with file and line citations |
 
-"Start every sentence with `beep_boop`" belongs in hot memory: even a session starting with "Hello" must obey it. "The user likes apples" belongs in SQLite with tags such as `fruit` and `preferences`: a fruit recommendation supplies the retrieval cue.
+"Start every sentence with `beep_boop`" belongs in hot memory: even a session starting with "Hello" must obey it. "The user is a night-shift nurse in Manila" belongs in profile memory: it changes how most scheduling and planning answers are framed. "The user likes apples" belongs in long-term SQLite with tags such as `fruit` and `preferences`: a fruit recommendation supplies the retrieval cue.
 
 The model decides what to save and when to search; nothing is extracted automatically. Before saving, it searches for related memories, keeps unchanged facts, and edits existing ones when information changes. SQLite rejects repeated identical adds; differently worded paraphrases depend on the model's judgment.
+
+Every entry stores one claim and stays within 300 characters in all three stores. Split independent claims into separate entries. A list that is itself the claim stays in one entry. When a fact needs a document, put the document in a workspace file and store the claim, path, and verification date in memory. The cap is hard: a write over 300 characters fails and changes nothing.
 
 ## Hot memory
 
@@ -69,13 +72,26 @@ Hot rules live in the `hot_memories` table in `memoria.sqlite`. The prompt recei
 - Start every sentence with beep_boop.
 ```
 
-Priority is **0–100** (default 50) and controls eviction order only. The rendered block must fit in **5,000 UTF-16 code units**; IDs, priorities, timestamps, and the wrapper do not consume that budget. Content is single-line; CR, LF, U+2028, and U+2029 are rejected.
+Priority is **0–100** (default 50) and controls eviction order only. The rendered block must fit in **5,000 UTF-16 code units**, and a single rule is limited to **300 characters**; IDs, priorities, timestamps, and the wrapper do not consume the block budget. Content is single-line; CR, LF, U+2028, and U+2029 are rejected.
 
 Duplicate adds reuse the existing row and consume no capacity. When space is needed, strictly lower-priority rules are archived to long-term SQLite with tag `hot-archive` in the same transaction as the new write. If that cannot free enough room, the write fails and nothing changes.
 
-`memoria_search` returns hot rules first and supports reading an `h_` ID directly. Hot results carry no tags, so a tag filter returns long-term memories only.
+`memoria_search` returns hot rules first, then profile facts, then long-term memories, and supports reading an `h_`, `p_`, or `m_` ID directly. Hot and profile results carry no tags, so a tag filter returns long-term memories only.
 
-If `memoria.sqlite` cannot be opened, hot rules are not injected. The prompt status reports that memory is unavailable instead of presenting an empty block.
+## Profile memory
+
+Profile facts live in the `profile_memories` table in `memoria.sqlite`. The prompt receives only the rendered facts, never IDs, positions, timestamps, or a filesystem path:
+
+```md
+- The user is a night-shift nurse in Manila.
+- The user has a nut allergy, including pistachio.
+```
+
+Profile memory is for durable facts that change how the agent answers in most sessions: identity, role, timezone, recurring schedule, health and safety constraints, communication preferences, and key people. It is not for instructions, one-off details, guesses, or secrets.
+
+The rendered block must fit in **3,000 UTF-16 code units**, and a single entry is limited to **300 characters**. Content is single-line like hot memory. Profile entries are **never evicted or archived automatically**: when either limit would be exceeded, the write fails, rolls back, and reports current usage, the overage, and the largest entries. Shorten the fact, delete an entry explicitly, or save it in long-term memory. Hot instructions take precedence if a hot rule and a profile fact conflict.
+
+If `memoria.sqlite` cannot be opened, neither hot rules nor profile facts are injected. The prompt status reports that memory is unavailable instead of presenting empty blocks.
 
 > [!WARNING]
 > Do not edit `memoria.sqlite` directly. Use the memoria tools instead.
@@ -88,10 +104,10 @@ Keyword search uses the supplied terms with prefix matching and English stemming
 
 | Tool | Purpose |
 |---|---|
-| `memoria_add` | Save a fact to SQLite or a startup rule to hot memory |
-| `memoria_edit` | Change content, tags, priority, or hot text by ID |
-| `memoria_delete` | Remove a memory by ID |
-| `memoria_search` | Search hot and long-term SQLite memory with keywords, modes, and exact tags |
+| `memoria_add` | Save a fact to SQLite, a startup rule to hot memory, or a durable user fact to profile memory |
+| `memoria_edit` | Change content, tags, priority, or hot/profile text by ID |
+| `memoria_delete` | Remove a memory by `h_`, `p_`, or `m_` ID |
+| `memoria_search` | Search profile, hot, and long-term SQLite memory with keywords, modes, and exact tags |
 | `memoria_sessions` | Search or read original Pi session entries with citations |
 
 Tool replies are compact; oversized results spill to a private `pi-memoria-result-*` file.
@@ -106,6 +122,12 @@ Tool replies are compact; oversized results spill to a private `pi-memoria-resul
 
 ```json
 {"store":"hot","content":"Start every sentence with beep_boop.","priority":90}
+```
+
+**Add a profile fact:**
+
+```json
+{"store":"profile","content":"The user is a night-shift nurse in Manila."}
 ```
 
 **Search memories:**
@@ -126,9 +148,10 @@ Tool replies are compact; oversized results spill to a private `pi-memoria-resul
 {"action":"read","path":"/absolute/path/to/session.jsonl","line":42}
 ```
 
-- **Add:** `store` is `long_term` (default) or `hot`; long-term memory accepts `tags` and `source`. Identical content is reused with `created: false`; edits are the only way to change a fact. SQLite limits: 20,000 characters, 30 tags, 2,000-character source. Hot rules share a 5,000-character rendered budget and ignore tags/source.
-- **Edit/delete:** pass an `id` (`m_` for long-term, `h_` for hot) and only the fields to change. `expected_revision` or hot `expected_content` catches concurrent writes. Deletion never archives hot rules or erases sessions.
-- **Search:** `memoria_search` searches both hot and long-term SQLite memory. Hot results are listed first and expose their priority; `tags` match exactly, case-sensitively, and exclude hot entries. `mode` is `any` (default), `all`, `phrase`, or `literal`; a long-term miss falls back to a literal scan and reports the mode used. Read any memory with its `h_` or `m_` ID; long content paginates via `text_offset`.
+- **Add:** `store` is `long_term` (default), `hot`, or `profile`; long-term memory accepts `tags` and `source`. Identical content is reused with `created: false`; edits are the only way to change a fact. All three stores cap content at 300 characters. Long-term memory also allows 30 tags and a 300-character source. Hot rules share a 5,000-character rendered budget and ignore tags/source. Profile facts share a 3,000-character rendered budget and ignore tags/source.
+- **Upgrading:** entries written before the 300-character cap can be longer. They remain readable and searchable. Any edit must bring the content to 300 characters or fewer. The extension never truncates or deletes oversized entries automatically.
+- **Edit/delete:** pass an `id` (`m_` for long-term, `h_` for hot, `p_` for profile) and only the fields to change. `expected_revision` (profile/long-term) or hot `expected_content` catches concurrent writes. Deletion never archives hot or profile entries and never erases sessions.
+- **Search:** `memoria_search` searches profile, hot, and long-term SQLite memory. Hot results are listed first, then profile, then long-term. `tags` match exactly, case-sensitively, and exclude hot and profile entries. `mode` is `any` (default), `all`, `phrase`, or `literal`; a long-term miss falls back to a literal scan and reports the mode used. Read any memory with its `h_`, `p_`, or `m_` ID; long content paginates via `text_offset`.
 - **Sessions:** decoded JSON is searched, including hidden, ignored, and inactive-branch files. Results carry path/line citations. Symlinks are never followed during recursive search, so a link to an outside tree is not traversed or read; an in-root symlinked archive remains searchable through its canonical target path. Reads authorize only the canonical path, and a file that disappears mid-search is skipped with a warning. `exhausted: true` means every accessible root was scanned without errors; warnings mean partial results, never absence.
 
 ## Configuration
@@ -149,7 +172,7 @@ Tool replies are compact; oversized results spill to a private `pi-memoria-resul
 └── memoria.sqlite-shm
 ```
 
-Database startup recognizes truly empty stores and the exact current memoria v3 schema. Existing v1/v2 stores are refused rather than migrated; use the published 0.6.0 release to migrate one first. Foreign, future, customized, or unsupported schemas are refused before chmod or journal-mode changes. Older package versions refuse a v3 store.
+Database startup recognizes truly empty stores and the exact current memoria v4 schema. Existing v3 and older stores are refused rather than migrated. Foreign, future, customized, or unsupported schemas are refused before chmod or journal-mode changes. Older package versions refuse a v4 store.
 
 Database/companion files must be regular single-link files, and existing directory components cannot be symlinks. Unsafe `-wal`, `-shm`, `-journal` aliases and orphan companions are refused. A regular companion observed with zero links during SQLite last-close is rechecked by name, at most 32 times; it is never accepted as an unlinked file. Main-file unlink, nonregular entries and multiple links remain fatal. Ownership inspection uses a private mode-0700 temporary snapshot of the database/WAL/journal, because even SQLite READONLY can alter original SHM read marks. Snapshot files use 0600, copying uses a fixed-size buffer with bounded change retries, and cleanup runs on success/failure. Startup inspection is linear in stored bytes and needs temporary disk capacity; normal queries do not copy the store. Companion disappearance between stat/open or unlink of the same opened companion restarts the bounded snapshot inspection; identity changes and other open errors are not ignored. Concurrent supported startup still re-attests under its initialization transaction. WAL-mode selection retries only the driver's numeric SQLITE_BUSY condition, rechecking path safety on every attempt within a five-second deadline; other errors fail immediately. These are focused startup checks, not an OS lease against uncoordinated path/schema mutations by another process.
 
@@ -194,7 +217,7 @@ npm --prefix packages/pi-memoria run bench
 
 No package lockfile is currently committed, so `npm ci` is not a fresh-checkout setup command. The shared host-link helper preserves working dependencies and only repairs missing/broken links.
 
-There is no build step: Pi loads `index.ts` directly. `src/database.ts` owns persistence, `src/hot-memory.ts` owns the hot model and prompt renderer, and `src/sessions.ts` owns session search; `index.ts` wires them to lifecycle events and the tool schemas. Tests use temporary directories, real SQLite FTS5, real `rg`, concurrent writers, and Pi's extension loader. Test and benchmark files are checkout-only and excluded from the published tarball. See [AGENTS.md](AGENTS.md) for architecture and contribution rules.
+There is no build step: Pi loads `index.ts` directly. `src/database.ts` owns persistence, `src/hot-memory.ts` owns the hot model and prompt renderer, `src/profile-memory.ts` owns the profile model and capacity diagnostics, and `src/sessions.ts` owns session search; `index.ts` wires them to lifecycle events and the tool schemas. Tests use temporary directories, real SQLite FTS5, real `rg`, concurrent writers, and Pi's extension loader. Test and benchmark files are checkout-only and excluded from the published tarball. See [AGENTS.md](AGENTS.md) for architecture and contribution rules.
 
 ## Support and contact
 

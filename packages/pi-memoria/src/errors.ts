@@ -5,6 +5,8 @@ export type ErrorCode =
   | "conflict"
   | "duplicate_hot_content"
   | "hot_capacity"
+  | "duplicate_profile_content"
+  | "profile_capacity"
   | "store_unavailable";
 
 export type ErrorDetails = Record<string, unknown>;

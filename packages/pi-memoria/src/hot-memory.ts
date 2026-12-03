@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { ExpectedError } from "./errors.ts";
-import { HOT_LIMIT } from "./text.ts";
+import { ENTRY_LIMIT, HOT_LIMIT } from "./text.ts";
 
 export interface HotMemory {
   id: string;
@@ -81,6 +81,7 @@ function hotCapacityDetails(reason: string, operation: string, current: HotMemor
     reason,
     operation,
     limit: HOT_LIMIT,
+    entry_limit: ENTRY_LIMIT,
     current_characters: currentCharacters,
     proposed_characters: proposedCharacters,
     over_by: Math.max(0, proposedCharacters - HOT_LIMIT),
@@ -91,7 +92,11 @@ function hotCapacityDetails(reason: string, operation: string, current: HotMemor
     eligible_characters: eligible.reduce((sum, item) => sum + item.characters, 0),
     shortfall_after_eligible_eviction: Math.max(0, afterEligibleEviction - HOT_LIMIT),
     unchanged: true,
-    next_actions: [
+    next_actions: reason === "entry_too_large" ? [
+      `Shorten the rule to ${ENTRY_LIMIT} characters or fewer.`,
+      "Split the instruction into separate rules only if both parts must always apply.",
+      "Save supporting detail in long-term or profile memory instead.",
+    ] : [
       "Shorten the rule or delete lower-value hot rules.",
       "Save the fact in long-term SQLite memory instead.",
       "Raise the priority only when the new rule genuinely outranks the rules it displaces.",
@@ -101,8 +106,10 @@ function hotCapacityDetails(reason: string, operation: string, current: HotMemor
 
 export function hotCapacityError(reason: string, operation: string, current: HotMemory[], proposed: HotMemory[], entry: HotMemory): ExpectedError {
   const details = hotCapacityDetails(reason, operation, current, proposed, entry);
-  const prefix = reason === "rule_too_large"
-    ? `A single hot rule renders to ${details.proposed_entry.characters} characters, over the ${HOT_LIMIT}-character total limit.`
-    : `Hot memory would still be ${details.shortfall_after_eligible_eviction} characters over the ${HOT_LIMIT}-character limit after evicting every eligible lower-priority rule.`;
+  const prefix = reason === "entry_too_large"
+    ? `A single hot rule is ${entry.content.length} characters, over the ${ENTRY_LIMIT}-character per-entry limit.`
+    : reason === "rule_too_large"
+      ? `A single hot rule renders to ${details.proposed_entry.characters} characters, over the ${HOT_LIMIT}-character total limit.`
+      : `Hot memory would still be ${details.shortfall_after_eligible_eviction} characters over the ${HOT_LIMIT}-character limit after evicting every eligible lower-priority rule.`;
   return new ExpectedError("hot_capacity", `${prefix} The transaction was rolled back and no rows changed. Shorten the rule, delete a hot rule, use long-term memory, or adjust priority.`, details);
 }

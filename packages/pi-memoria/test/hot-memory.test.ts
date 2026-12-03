@@ -13,36 +13,39 @@ async function database(t: test.TestContext): Promise<MemoryDatabase> {
 
 test("rendered hot rules fit exactly 5,000 characters and a failed add changes nothing", async (t) => {
   const db = await database(t);
-  const max = db.hotAdd("x".repeat(4_998), 50);
-  assert.equal(max.characters, 5_000);
-  assert.equal(max.remaining, 0);
-  assert.equal(max.text, `- ${"x".repeat(4_998)}`);
-  assert.doesNotMatch(max.text, /h_[0-9a-f]|\[p=/u);
+  for (let index = 0; index < 16; index++) db.hotAdd(`${index}`.padEnd(300, "x"), 10);
+  db.hotAdd("final".padEnd(150, "x"), 10);
+  const snapshot = db.hotSnapshot();
+  assert.equal(snapshot.characters, 5_000);
+  assert.equal(snapshot.remaining, 0);
+  assert.equal(snapshot.entries.length, 17);
+  assert.doesNotMatch(snapshot.text, /h_[0-9a-f]|\[p=/u);
 
-  assert.throws(() => db.hotAdd("another rule", 50), (error: unknown) => {
+  assert.throws(() => db.hotAdd("another rule", 0), (error: unknown) => {
     const value = error as { code?: string; details?: Record<string, unknown> };
     assert.equal(value.code, "hot_capacity");
     assert.equal(value.details?.unchanged, true);
     assert.equal(value.details?.over_by, 15);
     return true;
   });
-  assert.deepEqual(db.hotSnapshot().entries.map((entry) => entry.id), [max.memory.id]);
-  assert.equal(db.search().results.length, 1);
+  assert.equal(db.hotSnapshot().entries.length, 17);
+  assert.equal(db.search().results.length, 17);
 });
 
 test("a higher-priority rule displaces lower-priority rules and archives them", async (t) => {
   const db = await database(t);
-  const low = db.hotAdd("low ".repeat(700), 10);
-  const high = db.hotAdd("high ".repeat(700), 90);
-  assert.equal(low.entries.length, 1);
-  assert.equal(high.entries.length, 1);
+  const lows = [];
+  for (let index = 0; index < 16; index++) lows.push(db.hotAdd(`${index}`.padEnd(300, "l"), 10));
+  db.hotAdd("filler".padEnd(150, "f"), 10);
+  const high = db.hotAdd("H".padEnd(300, "h"), 90);
+  assert.equal(high.entries.length, 17);
   assert.equal(high.archived.length, 1);
-  assert.equal(high.archived[0]?.id, low.memory.id);
+  assert.equal(high.archived[0]?.id, lows[0]!.memory.id);
 
   const archived = db.search("hot-archive");
   assert.equal(archived.results.length, 1);
   assert.deepEqual((archived.results[0] as { tags: string[] }).tags, ["hot-archive"]);
-  assert.equal(db.hotSnapshot().entries.length, 1);
+  assert.equal(db.hotSnapshot().entries.length, 17);
 });
 
 test("duplicate adds reuse, duplicate edits reject, and stale expected_content conflicts", async (t) => {
@@ -76,11 +79,20 @@ test("explicit deletion does not archive and preserves the remaining order", asy
   assert.equal(db.search("hot-archive").results.length, 0);
 });
 
-test("a single rule over the rendered cap is rejected without a row or archive", async (t) => {
+test("a single rule over the 300-character per-entry cap is rejected without a row or archive", async (t) => {
   const db = await database(t);
-  assert.throws(() => db.hotAdd("y".repeat(4_999), 100), (error: unknown) => (error as { code?: string }).code === "hot_capacity");
+  assert.throws(() => db.hotAdd("y".repeat(301), 100), (error: unknown) => {
+    const value = error as { code?: string; details?: Record<string, unknown> };
+    assert.equal(value.code, "hot_capacity");
+    assert.equal(value.details?.reason, "entry_too_large");
+    return true;
+  });
   assert.equal(db.hotSnapshot().entries.length, 0);
   assert.equal(db.search().results.length, 0);
+
+  const kept = db.hotAdd("A valid rule.");
+  assert.throws(() => db.hotEdit(kept.memory.id, "z".repeat(301)), (error: unknown) => (error as { code?: string }).code === "hot_capacity");
+  assert.equal(db.hotSnapshot().entries[0]?.content, "A valid rule.");
 });
 
 test("hot search returns the rule and its h_ id while the prompt text stays metadata-free", async (t) => {
@@ -110,13 +122,12 @@ test("hot rows keep their position and IDs through edits", async (t) => {
   ]);
 });
 
-test("unicode content counts UTF-16 units in the rendered cap", async (t) => {
+test("unicode content counts UTF-16 units against the per-entry cap", async (t) => {
   const db = await database(t);
-  const emoji = "😀".repeat(2_499);
-  const result = db.hotAdd(emoji, 50);
-  assert.equal(result.characters, 5_000);
-  assert.equal(result.remaining, 0);
-  assert.throws(() => db.hotAdd("x", 50), (error: unknown) => (error as { code?: string }).code === "hot_capacity");
+  const accepted = db.hotAdd("😀".repeat(150), 50);
+  assert.equal(accepted.memory.content.length, 300);
+  assert.equal(accepted.characters, 302);
+  assert.throws(() => db.hotAdd("😀".repeat(151), 50), (error: unknown) => (error as { code?: string }).code === "hot_capacity");
 });
 
 test("combined search paginates hot first, then long-term, without duplicates", async (t) => {

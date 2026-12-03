@@ -1,7 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 
 export const APPLICATION_ID = 0x4d454d4f; // MEMO.
-export const CURRENT_SCHEMA = `
+
+const CORE_SCHEMA = `
   CREATE TABLE memories (
     rowid INTEGER PRIMARY KEY,
     id TEXT NOT NULL UNIQUE,
@@ -45,8 +46,36 @@ export const CURRENT_SCHEMA = `
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   ) STRICT;
-  PRAGMA user_version=3;
 `;
+
+const PROFILE_SCHEMA = `
+  CREATE TABLE profile_memories (
+    rowid INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    content TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1
+  ) STRICT;
+  CREATE INDEX profile_memories_position ON profile_memories(position, id);
+  CREATE VIRTUAL TABLE profile_fts USING fts5(
+    content, content='profile_memories', content_rowid='rowid',
+    tokenize='porter unicode61 remove_diacritics 2', prefix='2 3'
+  );
+  CREATE TRIGGER profile_insert AFTER INSERT ON profile_memories BEGIN
+    INSERT INTO profile_fts(rowid, content) VALUES(new.rowid, new.content);
+  END;
+  CREATE TRIGGER profile_delete AFTER DELETE ON profile_memories BEGIN
+    INSERT INTO profile_fts(profile_fts, rowid, content) VALUES('delete', old.rowid, old.content);
+  END;
+  CREATE TRIGGER profile_update AFTER UPDATE ON profile_memories BEGIN
+    INSERT INTO profile_fts(profile_fts, rowid, content) VALUES('delete', old.rowid, old.content);
+    INSERT INTO profile_fts(rowid, content) VALUES(new.rowid, new.content);
+  END;
+`;
+
+export const CURRENT_SCHEMA = `${CORE_SCHEMA}${PROFILE_SCHEMA}  PRAGMA user_version=4;\n`;
 
 let current: string | undefined;
 function fingerprint(db: DatabaseSync): string {
@@ -54,23 +83,24 @@ function fingerprint(db: DatabaseSync): string {
     ...row, sql: typeof row.sql === "string" ? row.sql.replace(/\s+/g, " ").trim() : row.sql,
   })));
 }
-function currentFingerprint(): string {
-  if (current) return current;
+function templateFingerprint(schema: string): string {
   // Build the signature from the schema this package actually creates. This
   // template is memory-only, never a fixture or mutation of the configured path.
   const template = new DatabaseSync(":memory:");
   try {
-    template.exec(CURRENT_SCHEMA);
-    current = fingerprint(template);
-    return current;
+    template.exec(schema);
+    return fingerprint(template);
   } finally { template.close(); }
+}
+function currentFingerprint(): string {
+  return current ??= templateFingerprint(CURRENT_SCHEMA);
 }
 export function attestSchema(db: DatabaseSync): number {
   const version = Number(db.prepare("PRAGMA user_version").get()?.user_version);
   const application = Number(db.prepare("PRAGMA application_id").get()?.application_id);
-  if (version > 3) throw new Error(`Database schema ${version} is newer than this pi-memoria version.`);
+  if (version > 4) throw new Error(`Database schema ${version} is newer than this pi-memoria version.`);
   if (application !== 0 && application !== APPLICATION_ID) throw new Error("Unrecognized database application.");
   if (version === 0 && application === 0 && db.prepare("SELECT COUNT(*) AS n FROM sqlite_master").get()?.n === 0) return 0;
-  if (version !== 3 || fingerprint(db) !== currentFingerprint()) throw new Error("Unsupported or unrelated memoria database schema.");
-  return 3;
+  if (version === 4 && fingerprint(db) === currentFingerprint()) return 4;
+  throw new Error("Unsupported or unrelated memoria database schema.");
 }

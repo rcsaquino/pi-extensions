@@ -42,7 +42,7 @@ test("repeated facts reuse the original memory across sessions without overwriti
   assert.equal(db.search("fruit").results[0]?.id, original.id);
   assert.equal(db.search("preferences").results.length, 0, "repeating a fact must not silently edit its tags");
   assert.throws(() => db.add({ content: original.content, tags: [" "] }), /tag/u);
-  assert.throws(() => db.add({ content: original.content, source: "x".repeat(2_001) }), /source/u);
+  assert.throws(() => db.add({ content: original.content, source: "x".repeat(301) }), /source/u);
 
   const corrected = db.edit(original.id, { content: "The user dislikes apples." }, 1);
   assert.deepEqual(db.add({ content: corrected.content }), { memory: corrected, created: false });
@@ -50,6 +50,17 @@ test("repeated facts reuse the original memory across sessions without overwriti
   const { memory: different } = db.add({ content: "The user likes apples." });
   assert.notEqual(different.id, original.id, "related but different facts must not be merged");
   assert.equal(db.search().results.length, 2);
+});
+
+test("content and source accept 300 characters and reject 301", async (t) => {
+  const path = join(await temporary(t), "memoria.sqlite");
+  const db = new MemoryDatabase(path);
+  t.after(() => db.close());
+  const accepted = db.add({ content: "c".repeat(300), tags: ["cap"], source: "s".repeat(300) });
+  assert.equal(accepted.memory.content.length, 300);
+  assert.equal(accepted.memory.source.length, 300);
+  assert.throws(() => db.add({ content: "d".repeat(301) }), /content/u);
+  assert.throws(() => db.add({ content: "e".repeat(299), source: "s".repeat(301) }), /source/u);
 });
 
 test("concurrent processes adding the same fact produce one durable memory", async (t) => {
@@ -112,7 +123,7 @@ test("reopening a current database preserves duplicates, archives, and search in
   db = new MemoryDatabase(path);
   assert.equal(db.search().results.length, 2);
   const check = new DatabaseSync(path);
-  try { assert.equal(check.prepare("PRAGMA user_version").get()?.user_version, 3); }
+  try { assert.equal(check.prepare("PRAGMA user_version").get()?.user_version, 4); }
   finally { check.close(); }
 });
 

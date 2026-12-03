@@ -5,6 +5,7 @@ import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import type { Memory, SearchMode, SearchRow } from "./database.ts";
 import { ExpectedError } from "./errors.ts";
 import type { HotMemory, HotSnapshot } from "./hot-memory.ts";
+import type { ProfileMemory, ProfileSnapshot } from "./profile-memory.ts";
 import { RESULT_BYTES } from "./text.ts";
 
 export interface HotWriteResult extends HotSnapshot {
@@ -21,6 +22,22 @@ export interface HotDeleteResult extends HotSnapshot {
   cap: number;
   store: "hot";
   deleted: HotMemory;
+}
+
+export interface ProfileWriteResult extends ProfileSnapshot {
+  cap: number;
+  store: "profile";
+  memory: ProfileMemory;
+  created?: boolean;
+  note?: string;
+  ignored_fields?: string[];
+  warnings?: string[];
+}
+
+export interface ProfileDeleteSummary extends ProfileSnapshot {
+  cap: number;
+  store: "profile";
+  deleted: ProfileMemory;
 }
 
 export interface LongTermWriteResult {
@@ -44,7 +61,8 @@ export interface SearchDetails {
 
 export type MemoryReadDetails =
   | (Memory & { store: "long_term"; next_text_offset: number | null; total_characters: number })
-  | (HotMemory & { store: "hot"; next_text_offset: number | null; total_characters: number });
+  | (HotMemory & { store: "hot"; next_text_offset: number | null; total_characters: number })
+  | (ProfileMemory & { store: "profile"; next_text_offset: number | null; total_characters: number });
 
 export interface SessionHit {
   entry_type: string;
@@ -195,6 +213,29 @@ export function renderHotDelete(details: HotDeleteResult): string {
   ].join("\n");
 }
 
+export function renderProfileWrite(operation: string, details: ProfileWriteResult): string {
+  const lines = [
+    `${operation}: profile${details.created === undefined ? "" : `; created=${details.created}`}`,
+    `id=${details.memory.id} revision=${details.memory.revision}`,
+    `content: ${details.memory.content}`,
+    `budget: ${details.characters}/${details.cap} characters used; ${details.remaining} remaining`,
+  ];
+  if (details.ignored_fields?.length) lines.push(`ignored_fields: ${details.ignored_fields.join(", ")} (profile memory stores content only)`);
+  for (const warning of details.warnings ?? []) lines.push(`warning: ${warning}`);
+  if (details.note) lines.push(`note: ${details.note}`);
+  return lines.join("\n");
+}
+
+export function renderProfileDelete(details: ProfileDeleteSummary): string {
+  return [
+    "memoria_delete: profile",
+    `id=${details.deleted.id} revision=${details.deleted.revision}`,
+    `content: ${details.deleted.content}`,
+    `budget: ${details.characters}/${details.cap} characters used; ${details.remaining} remaining`,
+    "note: Explicit deletion does not erase original sessions or earlier backups.",
+  ].join("\n");
+}
+
 export function renderLongTermWrite(operation: string, details: LongTermWriteResult): string {
   const lines = [
     `${operation}: long_term${details.created === undefined ? "" : `; created=${details.created}`}`,
@@ -233,6 +274,12 @@ export function renderSearch(details: SearchDetails): string {
         `${row.content}${row.content_clipped ? " …" : ""}`,
         `source: hot memory; created ${row.created_at}; updated ${row.updated_at}`,
       );
+    } else if (row.store === "profile") {
+      lines.push(
+        `[${row.id}] store=profile; revision=${row.revision}`,
+        `${row.content}${row.content_clipped ? " …" : ""}`,
+        `source: profile memory; created ${row.created_at}; updated ${row.updated_at}`,
+      );
     } else {
       lines.push(
         `[${row.id}] store=long_term; revision=${row.revision}; tags=[${row.tags.join(", ")}]`,
@@ -250,6 +297,15 @@ export function renderMemoryRead(details: MemoryReadDetails): string {
   if (details.store === "hot") {
     return [
       `memoria_search: id=${details.id}; store=hot; priority=${details.priority}; revision=${details.revision}`,
+      `timestamps: created=${details.created_at}; updated=${details.updated_at}`,
+      `content (characters ${details.content.length} of ${details.total_characters}):`,
+      details.content,
+      `next_text_offset=${details.next_text_offset ?? "null"}`,
+    ].join("\n");
+  }
+  if (details.store === "profile") {
+    return [
+      `memoria_search: id=${details.id}; store=profile; revision=${details.revision}`,
       `timestamps: created=${details.created_at}; updated=${details.updated_at}`,
       `content (characters ${details.content.length} of ${details.total_characters}):`,
       details.content,

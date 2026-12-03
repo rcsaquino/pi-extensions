@@ -1,10 +1,12 @@
 import { ExpectedError } from "./errors.ts";
 
 export const HOT_LIMIT = 5_000;
-export const MEMORY_LIMIT = 20_000;
+export const PROFILE_LIMIT = 3_000;
+export const ENTRY_LIMIT = 300;
+export const SOURCE_LIMIT = 300;
 export const RESULT_BYTES = 32_000;
 
-export function nonempty(value: string, name: string, max = MEMORY_LIMIT): string {
+export function nonempty(value: string, name: string, max = ENTRY_LIMIT): string {
   const text = value.trim();
   if (!text || text.includes("\0") || text.length > max) {
     throw new ExpectedError("invalid_input", `${name} must contain 1–${max} characters and no NUL bytes.`, { field: name });
@@ -25,7 +27,7 @@ export function tags(value: string[] = []): string[] {
 }
 
 /** Hot content must be one literal line; internal spacing is preserved exactly. */
-export function singleLine(value: string, name = "content", max = MEMORY_LIMIT): string {
+export function singleLine(value: string, name = "content", max = ENTRY_LIMIT): string {
   if (/[\r\n\u2028\u2029]/u.test(value)) {
     throw new ExpectedError("invalid_input", `${name} must be a single line. Replace the line break with a space, or save multiline content in SQLite.`, { field: name });
   }

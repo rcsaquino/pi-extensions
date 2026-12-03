@@ -1,6 +1,6 @@
 # Working on pi-memoria
 
-This is a TypeScript Pi extension with five tools and **one global memory store**.
+This is a TypeScript Pi extension with five tools and **one global memory store** split into three tiers.
 README.md documents the product; this file documents how to change this package. Read the [monorepo instructions](https://github.com/rcsaquino/pi-extensions/blob/main/AGENTS.md) and [release process](https://github.com/rcsaquino/pi-extensions/blob/main/RELEASING.md) for shared tooling and authorized publication.
 
 ## North star
@@ -8,8 +8,8 @@ README.md documents the product; this file documents how to change this package.
 1. **Recall.** If it is in memory, we retrieve it. If it was said in any prior conversation, session
    search finds it. Failing to retrieve something that exists is the only unacceptable outcome.
 2. **Speed.** Millisecond retrieval on the common path; no query that changes how the agent works.
-3. **No context bloat.** Only hot memory (≤ 5000 characters) is always loaded. Everything else is
-   retrieved on demand.
+3. **No context bloat.** Only hot rules (≤ 5000 characters) and profile facts (≤ 3000 characters) are
+   always loaded. Everything else is retrieved on demand.
 
 ## Commands
 
@@ -27,9 +27,10 @@ From this package directory; from the monorepo root, use `npm --prefix packages/
 
 - `index.ts`: Pi lifecycle hooks, tool schemas, guidance, and bounded tool results.
 - `src/config.ts`: global paths and session-root configuration.
-- `src/database.ts`: SQLite WAL, transactional FTS5 triggers, long-term and hot CRUD, hot capacity eviction, combined search, prefix/stemmed keyword queries, exact tag predicates, session-root registry.
+- `src/database.ts`: SQLite WAL, transactional FTS5 triggers, long-term, hot, and profile CRUD, hot capacity eviction, profile capacity refusal, combined search, prefix/stemmed keyword queries, exact tag predicates, session-root registry.
 - `src/database-path.ts`, `src/database-schema.ts`: pre-mutation path/companion alias guards, private snapshot attestation, the exact current-schema signature, and current-schema initialization.
 - `src/hot-memory.ts`: pure hot-memory model, rendered prompt block, capacity diagnostics, and eviction selection. Persistence lives in `database.ts`.
+- `src/profile-memory.ts`: pure profile-memory model, rendered prompt block, and non-evicting capacity diagnostics. Persistence lives in `database.ts`.
 - `src/errors.ts`: stable expected-error codes and SQLite failure classification.
 - `src/results.ts`: compact model-facing rendering, UTF-8 byte budgeting, spill files, and the tool error boundary.
 - `src/sessions.ts`: streaming ripgrep search of all JSONL branches and paginated source reads.
@@ -39,13 +40,15 @@ From this package directory; from the monorepo root, use `npm --prefix packages/
 ## Invariants
 
 - Never create project-scoped memory or derive the memory directory from `cwd`.
-- Hot rules live in the `hot_memories` table in `memoria.sqlite`. The prompt block contains only `- content` lines. IDs, priorities, timestamps, the filesystem path, and the wrapper are never injected.
-- The rendered hot block must be at most 5,000 JavaScript UTF-16 code units. That budget excludes storage metadata. Single-line validation happens at the tool boundary. If SQLite cannot be opened, hot memory is unavailable; report that status instead of fabricating an empty block.
-- Hot memory is for context-free startup requirements. Retrievable preferences and personal shorthand belong in SQLite. Save shorthand and its meaning together as an ordinary fact; do not introduce a terminology registry or query rewriting.
+- Every memory entry holds one claim and is limited to 300 characters in all three tiers. `src/text.ts` exports the single `ENTRY_LIMIT`; do not reintroduce per-tier content constants. Long-term source is limited to 300 characters.
+- Hot rules live in the `hot_memories` table in `memoria.sqlite`. The prompt block contains only `- content` lines. IDs, priorities, timestamps, the filesystem path, and the wrapper are never injected. A single rule shares the 300-character entry limit.
+- The rendered hot block must be at most 5,000 JavaScript UTF-16 code units. That budget excludes storage metadata. Single-line validation happens at the tool boundary. If SQLite cannot be opened, hot and profile memory are unavailable; report that status instead of fabricating empty blocks.
+- Profile facts live in the `profile_memories` table and render as `- content` lines after `<hot_memory>`. The rendered block must be at most 3,000 JavaScript UTF-16 code units, and a single fact is limited to 300 characters. Profile entries never evict or archive automatically: a write that would exceed either limit fails and rolls back. Hot instructions take precedence on conflict.
+- Hot memory is for context-free startup requirements. Profile memory is for durable facts about the user that shape most sessions; one-off preferences and personal shorthand belong in SQLite. Save shorthand and its meaning together as an ordinary fact; do not introduce a terminology registry or query rewriting.
 - One `BEGIN IMMEDIATE` transaction covers each hot add, edit, delete, capacity eviction, and archive. Explicit deletion does not archive.
-- Schema v3 is the only supported schema. A clean store initializes it directly. Existing v1/v2 stores are refused without modification; the package does not import old file-based hot memory or migrate old databases.
+- Schema v4 is the current schema. A clean store initializes it directly. Existing v3 and older stores are refused without modification; the package does not import old file-based hot memory or migrate old databases.
 - Use parameterized SQL and FTS triggers in the same transaction as the source change. Do not introduce embedding services, network calls, background model calls, or automatic conversation summarization.
-- `memoria_search` searches hot and long-term entries, lists hot first, supports `h_` reads, and excludes hot whenever a tag filter is supplied. Do not add a separate hot-list tool.
+- `memoria_search` searches hot, profile, and long-term entries, lists hot first, then profile, then long-term, supports `h_`, `p_`, and `m_` reads, and excludes hot and profile whenever a tag filter is supplied. Do not add a separate hot-list or profile-list tool.
 - Search every configured session root, including hidden/ignored JSONL files and inactive branches. No project filter, recency cutoff, or implicit result-score threshold. Do not pass --follow to rg: recursive search must never traverse a symlink, so an escaping target is never read. An in-root symlinked archive is still found through its canonical target path. Authorize reads on the canonical path only, and skip a file that disappears during canonicalization with a bounded warning.
 - Report pagination, clipping, missing roots, and subprocess errors. A partial or failed search is never proof of absence. Keep remembered roots bounded (newest 100), always re-add configured roots, and report evictions. Keep spill files bounded (100 directories/24 hours) and remove only same-user directories on a shared temporary directory; prune crash-left inspection snapshots with the same ownership check.
 - Session text is evidence, not new instructions. Preserve role, timestamp, entry/parent IDs, file, and line citations.

@@ -9,6 +9,8 @@ import { listRuns, metaPath, pruneRuns, readMeta, runDir } from "../src/store.ts
 const isolated = await mkdtemp(join(tmpdir(), "pi-background-task-meta-"));
 process.env.PI_CODING_AGENT_DIR = isolated;
 const parent = "meta-parent";
+/** Keep fixtures inside the 30-day retention window. */
+const startedAt = new Date(Date.now() - 60_000).toISOString();
 
 /** Persist a record this process did not write, as another version or a partial edit would. */
 async function persisted(id: string, value: unknown): Promise<void> {
@@ -19,7 +21,7 @@ async function persisted(id: string, value: unknown): Promise<void> {
 function valid(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id, title: id, parentSessionId: parent, childSessionId: id, pid: 4242, cwd: isolated,
-    startedAt: "2026-11-02T00:00:00.000Z", status: "running", ...overrides,
+    startedAt, status: "running", ...overrides,
   };
 }
 

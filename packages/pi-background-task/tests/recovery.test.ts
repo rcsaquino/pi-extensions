@@ -14,11 +14,14 @@ process.env.PI_CODING_AGENT_DIR = root;
 
 const PARENT = "parent-session";
 const deadPid = 2_147_483_646;
+/** Recovery prunes settled runs, so fixtures must stay inside the 30-day window. */
+const recentStart = new Date(Date.now() - 60_000).toISOString();
+const recentFinish = new Date().toISOString();
 
 function meta(id: string, overrides: Partial<RunMeta> = {}): RunMeta {
   return {
     id, title: id, parentSessionId: PARENT, childSessionId: id, pid: deadPid,
-    cwd: root, startedAt: "2026-11-02T00:00:00.000Z", status: "running", ...overrides,
+    cwd: root, startedAt: recentStart, status: "running", ...overrides,
   };
 }
 
@@ -49,7 +52,7 @@ async function until(predicate: () => boolean, timeout = 4000): Promise<void> {
 
 test("recover silences an unnotified killed run and never announces it", async (t) => {
   t.after(() => rm(root, { recursive: true, force: true }));
-  const run = meta("bg-20261102-000000-kill01", { status: "killed", exitCode: null, note: "killed", finishedAt: "2026-11-02T00:12:00.000Z", notified: false });
+  const run = meta("bg-20261102-000000-kill01", { status: "killed", exitCode: null, note: "killed", finishedAt: recentFinish, notified: false });
   await prepareRun(run);
   await writeFile(reportPath(PARENT, run.id), "cancelled report\n");
   const { notices, start } = harness();
@@ -67,7 +70,7 @@ test("recover silences an unnotified killed run and never announces it", async (
 test("recover never announces a silent settled run and marks it notified", async (t) => {
   t.after(() => rm(root, { recursive: true, force: true }));
   const run = meta("bg-20261102-000000-silent1", {
-    status: "done", exitCode: 0, finishedAt: "2026-11-02T00:12:00.000Z", notified: false, notify: false,
+    status: "done", exitCode: 0, finishedAt: recentFinish, notified: false, notify: false,
   });
   await prepareRun(run);
   await writeFile(reportPath(PARENT, run.id), "silent report\n");
@@ -115,7 +118,7 @@ test("a persisted kill intent silences a dead running run", async (t) => {
 
 test("recover still announces an unnotified failed run", async (t) => {
   t.after(() => rm(root, { recursive: true, force: true }));
-  const run = meta("bg-20261102-000000-fail01", { status: "failed", exitCode: 1, finishedAt: "2026-11-02T00:13:00.000Z", notified: false });
+  const run = meta("bg-20261102-000000-fail01", { status: "failed", exitCode: 1, finishedAt: recentFinish, notified: false });
   await prepareRun(run);
   await writeFile(reportPath(PARENT, run.id), "failed report\n");
   const { notices, start } = harness();
@@ -166,8 +169,8 @@ test("two overlapping recoveries settle one dead run with one notice", async (t)
 
 test("recover announces a settled but unnotified run, and leaves notified or live runs alone", async (t) => {
   t.after(() => rm(root, { recursive: true, force: true }));
-  const unnotified = meta("bg-20261102-000000-unnot1", { status: "done", exitCode: 0, finishedAt: "2026-11-02T00:10:00.000Z", notified: false });
-  const notified = meta("bg-20261102-000000-notif1", { status: "failed", exitCode: 1, finishedAt: "2026-11-02T00:11:00.000Z", notified: true });
+  const unnotified = meta("bg-20261102-000000-unnot1", { status: "done", exitCode: 0, finishedAt: recentFinish, notified: false });
+  const notified = meta("bg-20261102-000000-notif1", { status: "failed", exitCode: 1, finishedAt: recentFinish, notified: true });
   const live = meta("bg-20261102-000000-live01");
   const child = spawn("sleep", ["30"], { stdio: "ignore", env: { ...process.env, PI_BACKGROUND_RUN: live.childSessionId } });
   live.pid = child.pid!;

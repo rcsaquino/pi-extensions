@@ -11,7 +11,7 @@ import { agentDir, prepareRun, readMeta, settleMeta, writeMeta, type RunMeta } f
 
 const meta = (overrides: Partial<RunMeta> = {}): RunMeta => ({
   id: "bg-20261102-000000-aaaaaa", title: "t", parentSessionId: "parent", childSessionId: "child",
-  pid: 0, cwd: tmpdir(), startedAt: "2026-11-02T00:00:00.000Z", status: "running", ...overrides,
+  pid: 0, cwd: tmpdir(), startedAt: new Date(Date.now() - 60_000).toISOString(), status: "running", ...overrides,
 });
 
 test("settled status maps every exit outcome once", () => {

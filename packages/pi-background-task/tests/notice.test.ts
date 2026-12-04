@@ -14,6 +14,7 @@ const base: RunMeta = {
   cwd: "/tmp",
   startedAt: new Date(Date.now() - 65_000).toISOString(),
   status: "running",
+  purpose: "standalone",
 };
 
 test("truncate keeps short text and flags long text", () => {
@@ -22,15 +23,13 @@ test("truncate keeps short text and flags long text", () => {
   assert.match(long, /^x{10}\n\[truncated\]$/);
 });
 
-test("shouldNotify silences only explicit kills by default", () => {
-  assert.equal(shouldNotify({ status: "killed" }), false);
-  for (const status of ["done", "failed", "unknown", "running"] as const) assert.equal(shouldNotify({ status }), true, status);
-});
-
-test("shouldNotify silences a run that opted out", () => {
-  assert.equal(shouldNotify({ status: "done", notify: false }), false);
-  assert.equal(shouldNotify({ status: "failed", notify: false }), false);
-  assert.equal(shouldNotify({ status: "done", notify: true }), true);
+test("shouldNotify silences explicit kills and helper runs", () => {
+  assert.equal(shouldNotify({ status: "killed", purpose: "standalone" }), false);
+  for (const status of ["done", "failed", "unknown", "running"] as const) {
+    assert.equal(shouldNotify({ status, purpose: "standalone" }), true, status);
+  }
+  assert.equal(shouldNotify({ status: "done", purpose: "helper" }), false);
+  assert.equal(shouldNotify({ status: "failed", purpose: "helper" }), false);
 });
 
 test("buildNotice carries id, status, duration and report excerpt", () => {

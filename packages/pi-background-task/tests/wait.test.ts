@@ -1,18 +1,22 @@
-import { strict as assert } from "node:assert";
+import { strict as assert } from "node:assert/strict";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import backgroundTask from "../index.ts";
 import { terminate } from "../src/launch.ts";
-import { prepareRun, readMeta, reportPath } from "../src/store.ts";
+import { prepareRun, readMeta, reportPath, type RunMeta } from "../src/store.ts";
 
 interface Harness {
   notices: string[];
   tools: Map<string, { execute: (...args: never[]) => unknown }>;
   ctx: ExtensionContext;
+}
+
+interface WaitResult {
+  text: string;
+  details: { status: string; purpose: string; notified?: boolean; timedOut?: boolean };
 }
 
 async function harness(root: string, workerScript: string): Promise<Harness> {
@@ -44,8 +48,8 @@ async function dispatch(h: Harness, params: Record<string, unknown>): Promise<st
   return result.details.id;
 }
 
-async function wait(h: Harness, params: Record<string, unknown>): Promise<{ text: string; details: { status: string; notify?: boolean; notified?: boolean; timedOut?: boolean } }> {
-  const result = await h.tools.get("background_wait")!.execute("call" as never, params as never, undefined as never, undefined as never, h.ctx as never) as { content: Array<{ text: string }>; details: { status: string; notify?: boolean; notified?: boolean; timedOut?: boolean } };
+async function wait(h: Harness, params: Record<string, unknown>): Promise<WaitResult> {
+  const result = await h.tools.get("background_wait")!.execute("call" as never, params as never, undefined as never, undefined as never, h.ctx as never) as { content: Array<{ text: string }>; details: WaitResult["details"] };
   return { text: result.content[0].text, details: result.details };
 }
 
@@ -61,87 +65,150 @@ function isolate(t: { after: (fn: () => unknown) => void }) {
   };
 }
 
-test("background_wait returns the report and claims the result", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "pi-background-wait-"));
+function fixture(id: string, root: string, overrides: Partial<RunMeta> = {}): RunMeta {
+  return {
+    id, title: id, parentSessionId: "parent", childSessionId: id, pid: 0, cwd: root,
+    startedAt: new Date().toISOString(), status: "running", purpose: "helper", ...overrides,
+  };
+}
+
+test("background_wait returns the report for a helper run without changing its purpose", async t => {
+  const root = await mkdtemp(join(tmpdir(), "pi-background-wait-helper-"));
   const cleanup = isolate(t);
   await cleanup(root);
   const h = await harness(root, "#!/bin/sh\nsleep 1\necho \"waited report\"\nexit 0\n");
-  const id = await dispatch(h, { title: "wait", task: "do nothing", cwd: root });
+  const id = await dispatch(h, { title: "helper", task: "do nothing", purpose: "helper", cwd: root });
 
   const result = await wait(h, { id, timeout_seconds: 5 });
   assert.match(result.text, /waited report/);
   assert.equal(result.details.status, "done");
+  assert.equal(result.details.purpose, "helper");
   const meta = await readMeta("parent", id);
-  assert.equal(meta?.notify, false, "waiting must claim the run");
-  assert.equal(meta?.notified, true, "the claimed run must settle silently");
-  await delay(200);
-  assert.equal(h.notices.length, 0, "a claimed run must not announce");
+  assert.equal(meta?.purpose, "helper", "waiting must not rewrite the purpose");
+  assert.equal(meta?.notified, true);
+  assert.equal(h.notices.length, 0, "a helper run must not announce");
 });
 
-test("background_wait times out without releasing the claim", async (t) => {
+test("background_wait times out on a helper run without claiming or changing it", async t => {
   const root = await mkdtemp(join(tmpdir(), "pi-background-wait-timeout-"));
   const cleanup = isolate(t);
   await cleanup(root);
   const h = await harness(root, "#!/bin/sh\nsleep 30\necho \"late report\"\nexit 0\n");
-  const id = await dispatch(h, { title: "slow", task: "do nothing", cwd: root });
+  const id = await dispatch(h, { title: "slow helper", task: "do nothing", purpose: "helper", cwd: root });
 
   const result = await wait(h, { id, timeout_seconds: 1 });
-  assert.match(result.text, /still running after 1s/i);
-  assert.match(result.text, /will not announce itself/i);
+  assert.match(result.text, /helper task still running after 1s/i);
+  assert.match(result.text, /remains silent/i);
   assert.match(result.text, /background_wait again/i);
   assert.match(result.text, /background_result/);
+  assert.doesNotMatch(result.text, /claimed/i);
   assert.equal(result.details.status, "running");
   assert.equal(result.details.timedOut, true);
   const meta = await readMeta("parent", id);
-  assert.equal(meta?.notify, false, "a timed-out wait still claims the run");
+  assert.equal(meta?.purpose, "helper", "a timed-out helper wait must not change the run");
+  assert.equal(meta?.status, "running");
   assert.equal(h.notices.length, 0);
   if (meta) terminate(meta.pid);
 });
 
-test("background_list marks silent runs and leaves default runs unmarked", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "pi-background-list-"));
+test("background_wait rejects a standalone run", async t => {
+  const root = await mkdtemp(join(tmpdir(), "pi-background-wait-standalone-"));
   const cleanup = isolate(t);
   await cleanup(root);
   const h = await harness(root, "#!/bin/sh\nsleep 30\nexit 0\n");
-  const silent = await dispatch(h, { title: "silent", task: "do nothing", notify: false, cwd: root });
-  const normal = await dispatch(h, { title: "normal", task: "do nothing", cwd: root });
+  const id = await dispatch(h, { title: "standalone", task: "do nothing", purpose: "standalone", cwd: root });
+
+  await assert.rejects(
+    h.tools.get("background_wait")!.execute("call" as never, { id, timeout_seconds: 1 } as never, undefined as never, undefined as never, h.ctx as never) as Promise<unknown>,
+    /standalone task.*background_result/,
+  );
+  const meta = await readMeta("parent", id);
+  assert.equal(meta?.purpose, "standalone");
+  assert.equal(meta?.status, "running");
+  assert.equal(h.notices.length, 0);
+  if (meta) terminate(meta.pid);
+});
+
+test("background_wait rejects an already settled standalone run", async t => {
+  const root = await mkdtemp(join(tmpdir(), "pi-background-wait-standalone-settled-"));
+  const cleanup = isolate(t);
+  await cleanup(root);
+  const h = await harness(root, "#!/bin/sh\nexit 0\n");
+  const id = "bg-20261102-000000-standalone";
+  await prepareRun(fixture(id, root, {
+    title: "settled standalone", purpose: "standalone", status: "done", exitCode: 0,
+    finishedAt: new Date().toISOString(), notified: true, childSessionId: id,
+  }));
+  await writeFile(reportPath("parent", id), "settled report\n");
+
+  await assert.rejects(
+    h.tools.get("background_wait")!.execute("call" as never, { id, timeout_seconds: 1 } as never, undefined as never, undefined as never, h.ctx as never) as Promise<unknown>,
+    /standalone task.*background_result/,
+  );
+});
+
+test("background_wait returns an already settled helper report", async t => {
+  const root = await mkdtemp(join(tmpdir(), "pi-background-wait-helper-settled-"));
+  const cleanup = isolate(t);
+  await cleanup(root);
+  const h = await harness(root, "#!/bin/sh\nexit 0\n");
+  const id = "bg-20261102-000000-helper";
+  await prepareRun(fixture(id, root, {
+    title: "settled helper", purpose: "helper", status: "done", exitCode: 0,
+    finishedAt: new Date().toISOString(), notified: true, childSessionId: id,
+  }));
+  await writeFile(reportPath("parent", id), "settled helper report\n");
+
+  const result = await wait(h, { id, timeout_seconds: 1 });
+  assert.match(result.text, /settled helper report/);
+  assert.equal(result.details.status, "done");
+  assert.equal(result.details.purpose, "helper");
+});
+
+test("background_wait finalizes a dead helper run and returns its report", async t => {
+  const root = await mkdtemp(join(tmpdir(), "pi-background-wait-dead-helper-"));
+  const cleanup = isolate(t);
+  await cleanup(root);
+  const h = await harness(root, "#!/bin/sh\nexit 0\n");
+  const id = "bg-20261102-000000-deadhelper";
+  await prepareRun(fixture(id, root, { title: "dead helper", pid: 2_147_483_646 }));
+  await writeFile(reportPath("parent", id), "partial helper report\n");
+
+  const result = await wait(h, { id, timeout_seconds: 1 });
+  assert.match(result.text, /partial helper report/);
+  assert.equal(result.details.status, "unknown");
+  assert.equal(result.details.purpose, "helper");
+  const meta = await readMeta("parent", id);
+  assert.equal(meta?.notified, true);
+  assert.equal(h.notices.length, 0);
+});
+
+test("background_list shows purpose and eta only for standalone runs", async t => {
+  const root = await mkdtemp(join(tmpdir(), "pi-background-wait-list-"));
+  const cleanup = isolate(t);
+  await cleanup(root);
+  const h = await harness(root, "#!/bin/sh\nsleep 30\nexit 0\n");
+  const helper = await dispatch(h, { title: "helper", task: "do nothing", purpose: "helper", cwd: root });
+  const standalone = await dispatch(h, { title: "standalone", task: "do nothing", purpose: "standalone", eta_minutes: 7, cwd: root });
 
   const listed = await h.tools.get("background_list")!.execute("call" as never, {} as never, undefined as never, undefined as never, h.ctx as never) as { content: Array<{ text: string }> };
   const blocks = listed.content[0].text.split("\n\n");
-  const silentBlock = blocks.find(block => block.includes(silent));
-  const normalBlock = blocks.find(block => block.includes(normal));
-  assert.ok(silentBlock, "the silent run must be listed");
-  assert.ok(normalBlock, "the default run must be listed");
-  assert.match(silentBlock, / · silent · /);
-  assert.doesNotMatch(normalBlock, /silent/);
+  const helperBlock = blocks.find(block => block.includes(helper));
+  const standaloneBlock = blocks.find(block => block.includes(standalone));
+  assert.ok(helperBlock, "the helper run must be listed");
+  assert.ok(standaloneBlock, "the standalone run must be listed");
+  assert.match(helperBlock, / · helper · /);
+  assert.doesNotMatch(helperBlock, /eta \d+m/);
+  assert.match(standaloneBlock, / · standalone · /);
+  assert.match(standaloneBlock, / · eta 7m/);
 
-  for (const id of [silent, normal]) {
+  for (const id of [helper, standalone]) {
     const meta = await readMeta("parent", id);
     if (meta) terminate(meta.pid);
   }
 });
 
-test("background_wait returns an already settled report without claiming it", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "pi-background-wait-settled-"));
-  const cleanup = isolate(t);
-  await cleanup(root);
-  const h = await harness(root, "#!/bin/sh\nexit 0\n");
-  const id = "bg-20261102-000000-settled";
-  const run = {
-    id, title: "settled", parentSessionId: "parent", childSessionId: id, pid: 0, cwd: root,
-    startedAt: new Date().toISOString(), status: "done" as const, exitCode: 0,
-    finishedAt: new Date().toISOString(), notified: true,
-  };
-  await prepareRun(run);
-  await writeFile(reportPath("parent", id), "settled report\n");
-
-  const result = await wait(h, { id, timeout_seconds: 1 });
-  assert.match(result.text, /settled report/);
-  assert.equal(result.details.status, "done");
-  assert.equal((await readMeta("parent", id))?.notify, undefined);
-});
-
-test("background_wait rejects an unknown run", async (t) => {
+test("background_wait rejects an unknown run", async t => {
   const root = await mkdtemp(join(tmpdir(), "pi-background-wait-missing-"));
   const cleanup = isolate(t);
   await cleanup(root);

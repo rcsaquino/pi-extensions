@@ -19,6 +19,7 @@ function meta(parent: string, id: string, startedAt: string, status: RunStatus =
     startedAt,
     finishedAt: startedAt,
     status,
+    purpose: "standalone",
     notified,
   };
 }

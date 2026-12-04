@@ -5,6 +5,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 export type RunStatus = "running" | "done" | "failed" | "killed" | "unknown";
+/** Helper runs are collected by the caller. Standalone runs report with a notice. */
+export type RunPurpose = "helper" | "standalone";
 
 export interface RunMeta {
   id: string;
@@ -16,12 +18,11 @@ export interface RunMeta {
   startedAt: string;
   finishedAt?: string;
   status: RunStatus;
+  purpose: RunPurpose;
   exitCode?: number | null;
   notified?: boolean;
-  /** False when the caller does not want a settle notice or ETA reminder. */
-  notify?: boolean;
   note?: string;
-  /** Caller's expected runtime; a reminder arrives when the run passes it. */
+  /** Standalone only. Caller's expected runtime; a reminder arrives when the run passes it. */
   etaMinutes?: number;
   /** When the current ETA window started; defaults to startedAt. */
   etaFrom?: string;
@@ -144,13 +145,15 @@ function record(value: unknown, id: string): RunMeta | undefined {
   if (raw.id !== id || typeof raw.title !== "string" || typeof raw.parentSessionId !== "string"
     || typeof raw.childSessionId !== "string" || typeof raw.cwd !== "string"
     || !statuses.includes(raw.status as RunStatus) || !nonNegativeInteger(raw.pid) || !timestamp(raw.startedAt)) return undefined;
+  const purpose: RunPurpose = raw.purpose === "helper" || raw.purpose === "standalone"
+    ? raw.purpose
+    : raw.notify === false ? "helper" : "standalone";
   return {
     id, title: raw.title, parentSessionId: raw.parentSessionId, childSessionId: raw.childSessionId,
-    pid: raw.pid, cwd: raw.cwd, startedAt: raw.startedAt, status: raw.status as RunStatus,
+    pid: raw.pid, cwd: raw.cwd, startedAt: raw.startedAt, status: raw.status as RunStatus, purpose,
     ...(timestamp(raw.finishedAt) ? { finishedAt: raw.finishedAt } : {}),
     ...(raw.exitCode === null || nonNegativeInteger(raw.exitCode) ? { exitCode: raw.exitCode as number | null } : {}),
     ...(typeof raw.notified === "boolean" ? { notified: raw.notified } : {}),
-    ...(typeof raw.notify === "boolean" ? { notify: raw.notify } : {}),
     ...(typeof raw.note === "string" ? { note: raw.note } : {}),
     ...(typeof raw.etaMinutes === "number" && Number.isFinite(raw.etaMinutes) && raw.etaMinutes > 0 ? { etaMinutes: raw.etaMinutes } : {}),
     ...(timestamp(raw.etaFrom) ? { etaFrom: raw.etaFrom } : {}),

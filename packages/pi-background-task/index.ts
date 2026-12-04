@@ -11,7 +11,7 @@ import { createActiveWorkProvider, registerActiveWorkProvider } from "./src/back
 import { createRunLock } from "./src/lock.ts";
 import {
   applyEta, formatDuration, killIntentPath, listRuns, processAlive, prepareRun, pruneRuns, readMeta, readText,
-  reportPath, sessionFiles, settleMeta, stderrPath, taskPath, writeMeta, type RunMeta,
+  reportPath, sessionFiles, settleMeta, stderrPath, taskPath, writeMeta, type RunMeta, type RunPurpose,
 } from "./src/store.ts";
 
 const MAX_CONCURRENT = 4;
@@ -38,6 +38,11 @@ function depth(): number {
   return Number.isFinite(raw) && raw > 0 ? raw : 0;
 }
 
+function parsePurpose(value: unknown): RunPurpose {
+  if (value === "helper" || value === "standalone") return value;
+  throw new Error('Purpose must be "helper" or "standalone".');
+}
+
 export default function backgroundTask(pi: ExtensionAPI): void {
   const timers = new Map<string, ReturnType<typeof setInterval>>();
   const live = new Map<string, RunMeta>();
@@ -54,7 +59,7 @@ export default function backgroundTask(pi: ExtensionAPI): void {
     timers.delete(key);
   }
 
-  function notify(meta: RunMeta, report: string | undefined): boolean {
+  function sendNotice(meta: RunMeta, report: string | undefined): boolean {
     try {
       pi.sendMessage(
         { customType: "background-task-notice", content: buildNotice(meta, report), display: true, details: { runId: meta.id } },
@@ -70,33 +75,22 @@ export default function backgroundTask(pi: ExtensionAPI): void {
   /** Persist the settle status, announce it when owed, then record delivery. */
   async function announce(meta: RunMeta): Promise<void> {
     if (!shouldNotify(meta)) {
-      // An explicit kill is already acknowledged by the kill tool; no follow-up turn.
+      // Killed and helper runs have no follow-up turn to deliver.
       await writeMeta({ ...meta, notified: true });
       return;
     }
     const report = await readText(reportPath(meta.parentSessionId, meta.id));
-    await writeMeta({ ...meta, notified: notify(meta, report) });
-  }
-
-  async function claimRun(meta: RunMeta): Promise<RunMeta> {
-    const key = `${meta.parentSessionId}/${meta.id}`;
-    return withRunLock(key, async () => {
-      const current = (await readMeta(meta.parentSessionId, meta.id)) ?? meta;
-      if (current.status !== "running" || current.notify === false) {
-        live.set(key, current);
-        return current;
-      }
-      const updated = { ...current, notify: false };
-      await writeMeta(updated);
-      live.set(key, updated);
-      return updated;
-    });
+    await writeMeta({ ...meta, notified: sendNotice(meta, report) });
   }
 
   async function waitForRun(meta: RunMeta, timeoutSeconds: number): Promise<RunMeta> {
     const key = `${meta.parentSessionId}/${meta.id}`;
     const deadline = Date.now() + timeoutSeconds * 1000;
-    let current = await claimRun(meta);
+    let current = (await readMeta(meta.parentSessionId, meta.id)) ?? meta;
+    if (current.purpose !== "helper") {
+      throw new Error(`Run ${current.id} is a standalone task. Standalone tasks report with a notice; read its report with background_result.`);
+    }
+    live.set(key, current);
     while (current.status === "running") {
       if (!processAlive(current.pid, current.childSessionId)) await finalize(current, null);
       if (Date.now() >= deadline) break;
@@ -228,12 +222,12 @@ export default function backgroundTask(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "background_task",
     label: "Background task",
-    description: "Fork this exact conversation into a detached Pi session that keeps working while the chat stays free. The worker has every tool, skill, extension and memory you have. Returns immediately with a run id. By default a notice arrives when it settles and a reminder if it runs past its ETA; set notify false for helper runs whose report the caller will collect with background_result. Provide a complete, self-contained task: the worker sees the conversation as of this moment and nothing said afterward.",
+    description: "Fork this exact conversation into a detached Pi session that keeps working while the chat stays free. The worker has every tool, skill, extension and memory you have. Returns immediately with a run id. Use purpose helper when the current answer depends on the result: start independent subtasks and collect them with background_wait; helper runs stay silent. Use purpose standalone when the user can move on without the result: the task reports back as a notice. Provide a complete, self-contained task: the worker sees the conversation as of this moment and nothing said afterward.",
     parameters: Type.Object({
       title: Type.String({ minLength: 1, maxLength: 160, description: "Short single-line label for the run" }),
       task: Type.String({ minLength: 1, maxLength: 40000, description: "The complete job, including scope, constraints, and what counts as done" }),
-      eta_minutes: Type.Optional(Type.Integer({ minimum: 1, maximum: 240, description: `Expected minutes to completion; a reminder arrives if the run is still going past it. Defaults to ${DEFAULT_ETA_MINUTES}.` })),
-      notify: Type.Optional(Type.Boolean({ description: "Send a settle notice and ETA reminders. Default true. Set false for helper runs whose report the caller will read with background_result; silent runs are never announced." })),
+      purpose: Type.Union([Type.Literal("helper"), Type.Literal("standalone")], { description: "helper for subtasks the current answer needs; they stay silent and are collected with background_wait. standalone for independent work that reports back later as a notice." }),
+      eta_minutes: Type.Optional(Type.Integer({ minimum: 1, maximum: 240, description: `Standalone only. Expected minutes to completion; a reminder arrives if the run is still going past it. Defaults to ${DEFAULT_ETA_MINUTES}. Ignored for helper tasks.` })),
       cwd: Type.Optional(Type.String({ minLength: 1, maxLength: 4096, description: "Absolute working directory; defaults to the current one" })),
     }, { additionalProperties: false }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
@@ -242,10 +236,11 @@ export default function backgroundTask(pi: ExtensionAPI): void {
         if (depth() >= MAX_DEPTH) {
           throw new Error(`Background depth limit ${MAX_DEPTH} reached; finish this task instead of nesting further.`);
         }
+        const purpose = parsePurpose(params.purpose);
         const { id: parentSessionId, file: sessionFile } = sessionRef(ctx);
         const running = (await listRuns(parentSessionId)).filter(run => run.status === "running" && processAlive(run.pid, run.childSessionId));
         if (running.length >= MAX_CONCURRENT) {
-          throw new Error(`${running.length} background tasks are already running (limit ${MAX_CONCURRENT}). Wait for a notice or kill one with background_kill.`);
+          throw new Error(`${running.length} background tasks are already running (limit ${MAX_CONCURRENT}). Wait for a helper result or a standalone notice, or kill one with background_kill.`);
         }
 
         const cwd = resolve(params.cwd ?? ctx.cwd);
@@ -264,15 +259,14 @@ export default function backgroundTask(pi: ExtensionAPI): void {
           cwd,
           startedAt: new Date().toISOString(),
           status: "running",
-          etaMinutes: params.eta_minutes ?? DEFAULT_ETA_MINUTES,
-          ...(params.notify === false ? { notify: false } : {}),
+          purpose,
+          ...(purpose === "standalone" ? { etaMinutes: params.eta_minutes ?? DEFAULT_ETA_MINUTES } : {}),
         };
         await prepareRun(meta);
-        const prompt = buildWorkerPrompt(params.task);
-        await writeFile(taskPath(parentSessionId, id), `# Task\n\n${prompt}\n`, { mode: 0o600 });
-
-        let launched;
+        let launched: ReturnType<typeof launchDetached>;
         try {
+          const prompt = buildWorkerPrompt(params.task);
+          await writeFile(taskPath(parentSessionId, id), `# Task\n\n${prompt}\n`, { mode: 0o600 });
           launched = launchDetached({
             sessionFile,
             childSessionId,
@@ -284,7 +278,7 @@ export default function backgroundTask(pi: ExtensionAPI): void {
             depth: depth() + 1,
           });
         } catch (error) {
-          await writeMeta({ ...meta, status: "failed", finishedAt: new Date().toISOString(), note: "launch failed" });
+          await writeMeta({ ...meta, status: "failed", finishedAt: new Date().toISOString(), note: "dispatch failed", notified: true });
           throw error;
         }
 
@@ -293,8 +287,11 @@ export default function backgroundTask(pi: ExtensionAPI): void {
         watch(started);
         void launched.exited.then(code => finalize(started, code)).catch(() => {});
 
+        const mode = purpose === "helper"
+          ? "Helper mode; no notice will follow. Collect its report with background_wait or background_result."
+          : `Standalone mode; ETA ${meta.etaMinutes}m. A notice arrives when it settles, and a reminder if it overruns. Do not poll or wait; continue with other work.`;
         return {
-          content: [{ type: "text", text: `Started ${id} (pid ${launched.pid}) in ${cwd}. ETA ${meta.etaMinutes}m; ${meta.notify === false ? "no settle notice will follow, read its report with background_result." : "a notice arrives when it settles, and a reminder if it overruns. Do not poll."}` }],
+          content: [{ type: "text", text: `Started ${id} (pid ${launched.pid}) in ${cwd}. ${mode}` }],
           details: { ...started, report: reportPath(parentSessionId, id) },
         };
       });
@@ -304,7 +301,7 @@ export default function backgroundTask(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "background_eta",
     label: "Revise background ETA",
-    description: "Revise a running background task's ETA. The next reminder counts from now, so a new promise gets a new check instead of waiting for the old one.",
+    description: "Revise a running standalone background task's ETA. The next reminder counts from now, so a new promise gets a new check instead of waiting for the old one. Helper tasks are collected with background_wait and have no ETA reminders.",
     parameters: Type.Object({
       id: Type.String({ minLength: 1, maxLength: 64, description: "Run id" }),
       eta_minutes: Type.Integer({ minimum: 1, maximum: 240, description: "Minutes from now until the next reminder" }),
@@ -313,19 +310,41 @@ export default function backgroundTask(pi: ExtensionAPI): void {
     async execute(_callId, params, _signal, _update, ctx) {
       const { id: parentSessionId } = sessionRef(ctx);
       const key = `${parentSessionId}/${params.id}`;
+      const meta = await readMeta(parentSessionId, params.id);
+      if (!meta) throw new Error(`Run ${params.id} was not found in this session.`);
+      if (meta.purpose !== "standalone") {
+        throw new Error(`Run ${meta.id} is a helper task. Helper tasks are collected with background_wait; ETA reminders apply only to standalone tasks.`);
+      }
+      if (meta.status !== "running") {
+        return { content: [{ type: "text", text: `${meta.id} already settled as ${meta.status}.` }], details: meta };
+      }
+      if (!processAlive(meta.pid, meta.childSessionId)) {
+        await finalize(meta, null);
+        const settled = (await readMeta(parentSessionId, params.id)) ?? meta;
+        return {
+          content: [{ type: "text", text: settled.status === "running" ? `${settled.id} is no longer running; its final status is not recorded yet.` : `${settled.id} settled as ${settled.status}.` }],
+          details: settled,
+        };
+      }
       return withRunLock(key, async () => {
-        const meta = await readMeta(parentSessionId, params.id);
-        if (!meta) throw new Error(`Run ${params.id} was not found in this session.`);
-        if (meta.status !== "running" || !processAlive(meta.pid, meta.childSessionId)) {
-          return { content: [{ type: "text", text: `${meta.id} already settled as ${meta.status}.` }], details: meta };
+        const current = await readMeta(parentSessionId, params.id);
+        if (!current) throw new Error(`Run ${params.id} was not found in this session.`);
+        if (current.purpose !== "standalone") {
+          throw new Error(`Run ${current.id} is a helper task. Helper tasks are collected with background_wait; ETA reminders apply only to standalone tasks.`);
+        }
+        if (current.status !== "running") {
+          return { content: [{ type: "text", text: `${current.id} already settled as ${current.status}.` }], details: current };
+        }
+        if (!processAlive(current.pid, current.childSessionId)) {
+          return { content: [{ type: "text", text: `${current.id} is no longer running; its final status is not recorded yet.` }], details: current };
         }
         const now = new Date();
-        const updated = applyEta(meta, params.eta_minutes, now.toISOString());
+        const updated = applyEta(current, params.eta_minutes, now.toISOString());
         await writeMeta(updated);
         live.set(key, updated);
         const due = new Date(now.getTime() + params.eta_minutes * 60_000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
         return {
-          content: [{ type: "text", text: `ETA for ${updated.id} is now ${params.eta_minutes}m from now; ${updated.notify === false ? "no reminder will fire, read the report with background_result." : `the next reminder is at ${due}.`}` }],
+          content: [{ type: "text", text: `ETA for ${updated.id} is now ${params.eta_minutes}m from now; the next reminder is at ${due}.` }],
           details: updated,
         };
       });
@@ -335,7 +354,7 @@ export default function backgroundTask(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "background_list",
     label: "List background tasks",
-    description: "List background tasks for this session with status, elapsed time, pid and report path. Use when the user asks how a run is going, or after a restart when a notice may not have arrived.",
+    description: "List background tasks for this session with purpose, status, elapsed time, pid and report path. Use when the user asks how a run is going, or after a restart when a notice may not have arrived.",
     parameters: Type.Object({}, { additionalProperties: false }),
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     async execute(_callId, _params, _signal, _update, ctx) {
@@ -348,13 +367,14 @@ export default function backgroundTask(pi: ExtensionAPI): void {
         const state = run.status === "running" && !alive ? "lost" : run.status;
         const eta = run.etaMinutes ?? DEFAULT_ETA_MINUTES;
         const base = Date.parse(run.etaFrom ?? run.startedAt);
-        const over = run.status === "running" && Date.now() >= base + eta * 60_000;
+        const over = run.purpose === "standalone" && run.status === "running" && Date.now() >= base + eta * 60_000;
+        const etaText = run.purpose === "standalone" ? ` · eta ${eta}m${over ? " (over)" : ""}` : "";
         const session = sessions.get(run.childSessionId);
         const refs = [
           session ? `session ${session}` : undefined,
           reportPath(id, run.id),
         ].filter(Boolean).join("\n  ");
-        return `${run.id} · ${state}${run.notify === false ? " · silent" : ""} · ${formatDuration(run.startedAt, run.finishedAt)} · eta ${eta}m${over ? " (over)" : ""}\n  ${run.title}\n  pid ${run.pid} · ${run.cwd}\n  ${refs}`;
+        return `${run.id} · ${state} · ${run.purpose} · ${formatDuration(run.startedAt, run.finishedAt)}${etaText}\n  ${run.title}\n  pid ${run.pid} · ${run.cwd}\n  ${refs}`;
       });
       return { content: [{ type: "text", text: lines.join("\n\n") }], details: { runs } };
     },
@@ -382,7 +402,7 @@ export default function backgroundTask(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "background_wait",
     label: "Wait for background result",
-    description: "Wait for a background task to settle and return its report. A running task is claimed first, which suppresses its settle notice and ETA reminder after the wait begins. Returns still-running status on timeout.",
+    description: "Wait for a helper task to settle and return its report. Only runs dispatched with purpose helper can be waited on. Standalone tasks report with a notice; read their reports with background_result. Returns still-running status on timeout.",
     parameters: Type.Object({
       id: Type.String({ minLength: 1, maxLength: 64, description: "Run id from background_task or the settle notice" }),
       timeout_seconds: Type.Optional(Type.Integer({ minimum: 1, maximum: 600, description: "Seconds to wait before returning still-running; defaults to 120." })),
@@ -398,7 +418,7 @@ export default function backgroundTask(pi: ExtensionAPI): void {
       const settled = await waitForRun(meta, timeout);
       if (settled.status === "running") {
         return {
-          content: [{ type: "text", text: `${settled.title} · still running after ${timeout}s wait · ${formatDuration(settled.startedAt)}\n\nThe wait claimed this run. It will not announce itself, and no settle notice or ETA reminder will follow. Call background_wait again to collect it, or read partial output with background_result.\n\nReport: ${reportPath(parentSessionId, settled.id)}` }],
+          content: [{ type: "text", text: `${settled.title} · helper task still running after ${timeout}s wait · ${formatDuration(settled.startedAt)}\n\nThe run remains silent. Call background_wait again to collect it, or read partial output with background_result.\n\nReport: ${reportPath(parentSessionId, settled.id)}` }],
           details: { ...settled, total: 0, offset: 0, timedOut: true, waitedSeconds: timeout },
         };
       }

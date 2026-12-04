@@ -16,7 +16,7 @@ const PARENT = "eta-parent";
 function meta(id: string, root: string, overrides: Partial<RunMeta> = {}): RunMeta {
   return {
     id, title: id, parentSessionId: PARENT, childSessionId: id, pid: 0, cwd: root,
-    startedAt: new Date().toISOString(), status: "running", etaMinutes: 10, ...overrides,
+    startedAt: new Date().toISOString(), status: "running", etaMinutes: 10, purpose: "standalone", ...overrides,
   };
 }
 
@@ -97,19 +97,19 @@ test("one overdue reminder, and background_eta rebases the window", async t => {
   stop();
 });
 
-test("a silent run sends no ETA reminder", async t => {
+test("a helper run sends no ETA reminder", async t => {
   const { root, children } = await setup(t);
   const id = "bg-20261107-120000-etasilent";
   const child = spawnLive(id); children.push(child);
   const run = meta(id, root, {
-    pid: child.pid!, notify: false, startedAt: new Date(Date.now() - 11 * 60_000).toISOString(), etaMinutes: 10,
+    pid: child.pid!, purpose: "helper", startedAt: new Date(Date.now() - 11 * 60_000).toISOString(), etaMinutes: 10,
   });
   await prepareRun(run);
   const { notices, start, stop } = harness(root);
 
   await start();
   await delay(2600);
-  assert.equal(notices.length, 0, "a notify:false run must not remind");
+  assert.equal(notices.length, 0, "a helper run must not remind");
   assert.equal((await readMeta(PARENT, id))?.reminders, undefined);
   stop();
 });
@@ -160,6 +160,31 @@ test("a failed metadata write sends no reminder", async t => {
   } finally {
     stop();
   }
+});
+
+test("background_eta rejects a helper task", async t => {
+  const { root, children } = await setup(t);
+  const id = "bg-20261107-120000-etahelper";
+  const child = spawnLive(id); children.push(child);
+  const run = meta(id, root, { pid: child.pid!, purpose: "helper" });
+  await prepareRun(run);
+  const { tools, ctx } = harness(root);
+  await assert.rejects(
+    tools.get("background_eta")!.execute("call" as never, { id, eta_minutes: 5 } as never, undefined as never, undefined as never, ctx as never) as Promise<unknown>,
+    /helper task.*background_wait/,
+  );
+  assert.equal((await readMeta(PARENT, id))?.etaFrom, undefined);
+});
+
+test("background_eta finalizes a dead standalone task", async t => {
+  const { root } = await setup(t);
+  const id = "bg-20261107-120000-etadead";
+  await prepareRun(meta(id, root, { pid: 2_147_483_646 }));
+  const { notices, tools, ctx } = harness(root);
+  const result = await tools.get("background_eta")!.execute("call" as never, { id, eta_minutes: 5 } as never, undefined as never, undefined as never, ctx as never) as { content: Array<{ text: string }> };
+  assert.match(result.content[0].text, /settled as unknown/);
+  assert.equal((await readMeta(PARENT, id))?.status, "unknown");
+  assert.equal(notices.length, 1, "a dead standalone run is announced when it is finalized");
 });
 
 test("a settled run cannot be revived by background_eta", async t => {

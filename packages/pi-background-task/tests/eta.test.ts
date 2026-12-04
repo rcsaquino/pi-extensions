@@ -14,6 +14,7 @@ const base: RunMeta = {
   startedAt: new Date(start).toISOString(),
   status: "running",
   etaMinutes: 10,
+  purpose: "standalone",
 };
 
 test("nothing is due before the ETA", () => {
@@ -27,8 +28,8 @@ test("settled runs and missing ETAs are never due", () => {
   assert.equal(reminderState({ ...base, etaMinutes: 0 }, start + 60 * 60_000), "none");
 });
 
-test("a silent run is never due", () => {
-  assert.equal(reminderState({ ...base, notify: false }, start + 60 * 60_000), "none");
+test("a helper run is never due", () => {
+  assert.equal(reminderState({ ...base, purpose: "helper" }, start + 60 * 60_000), "none");
 });
 
 test("an unanswered reminder becomes an error at the next interval", () => {

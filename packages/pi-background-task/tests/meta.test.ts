@@ -1,4 +1,4 @@
-import { strict as assert } from "node:assert";
+import { strict as assert } from "node:assert/strict";
 import { test } from "node:test";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
@@ -49,15 +49,38 @@ test("wrong-typed optional fields are dropped and unknown keys ignored", async (
   assert.ok(meta, "a record with a coherent core stays readable");
   assert.equal(meta.status, "done");
   assert.equal(meta.pid, 4242);
-  for (const key of ["notified", "notify", "finishedAt", "etaMinutes", "reminders", "note"] as const) {
+  for (const key of ["notified", "finishedAt", "etaMinutes", "reminders", "note"] as const) {
     assert.equal(meta[key], undefined, `${key} must not survive with the wrong type`);
   }
+  assert.equal("notify" in meta, false, "the legacy notify field is never promoted");
+  assert.equal(meta.purpose, "standalone", "a missing purpose falls back to standalone");
   assert.equal("futureField" in meta, false, "keys from another version are not promoted");
 });
 
-test("a valid silent flag is preserved", async () => {
-  await persisted("bg-meta-silent", valid("bg-meta-silent", { notify: false, status: "running" }));
-  assert.equal((await readMeta(parent, "bg-meta-silent"))?.notify, false);
+test("legacy notify false migrates to helper and is not retained", async () => {
+  await persisted("bg-meta-legacy-helper", valid("bg-meta-legacy-helper", { notify: false, status: "running" }));
+  const meta = await readMeta(parent, "bg-meta-legacy-helper");
+  assert.equal(meta?.purpose, "helper");
+  assert.equal("notify" in meta!, false);
+});
+
+test("legacy missing notify migrates to standalone", async () => {
+  await persisted("bg-meta-legacy-standalone", valid("bg-meta-legacy-standalone", { status: "running" }));
+  assert.equal((await readMeta(parent, "bg-meta-legacy-standalone"))?.purpose, "standalone");
+});
+
+test("an explicit purpose is preserved", async () => {
+  await persisted("bg-meta-helper", valid("bg-meta-helper", { purpose: "helper" }));
+  await persisted("bg-meta-standalone", valid("bg-meta-standalone", { purpose: "standalone" }));
+  assert.equal((await readMeta(parent, "bg-meta-helper"))?.purpose, "helper");
+  assert.equal((await readMeta(parent, "bg-meta-standalone"))?.purpose, "standalone");
+});
+
+test("an invalid purpose falls back to the legacy notify value", async () => {
+  await persisted("bg-meta-bad-helper", valid("bg-meta-bad-helper", { purpose: "other", notify: false }));
+  await persisted("bg-meta-bad-standalone", valid("bg-meta-bad-standalone", { purpose: "other", notify: true }));
+  assert.equal((await readMeta(parent, "bg-meta-bad-helper"))?.purpose, "helper");
+  assert.equal((await readMeta(parent, "bg-meta-bad-standalone"))?.purpose, "standalone");
 });
 
 test("an untrusted record cannot be pruned as though it had settled", async () => {

@@ -15,6 +15,7 @@ function meta(id: string, overrides: Partial<RunMeta> = {}): RunMeta {
     cwd: "/tmp",
     startedAt: new Date().toISOString(),
     status: "running",
+    purpose: "standalone",
     ...overrides,
   };
 }

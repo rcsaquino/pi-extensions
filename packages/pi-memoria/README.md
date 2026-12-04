@@ -108,7 +108,7 @@ Keyword search uses the supplied terms with prefix matching and English stemming
 | `memoria_edit` | Change content, tags, priority, or hot/profile text by ID |
 | `memoria_delete` | Remove a memory by `h_`, `p_`, or `m_` ID |
 | `memoria_search` | Search profile, hot, and long-term SQLite memory with keywords, modes, and exact tags |
-| `memoria_sessions` | Search or read original Pi session entries with citations |
+| `memoria_sessions` | Search, read a window of, or list original Pi session entries with citations |
 
 Tool replies are compact; oversized results spill to a private `pi-memoria-result-*` file.
 
@@ -142,6 +142,8 @@ Tool replies are compact; oversized results spill to a private `pi-memoria-resul
 {"query":"deadline","role":"user","after":"2025-03-04","before":"2025-03-05"}
 ```
 
+A bare date in `after` or `before` means local midnight in the host timezone, so `after` is inclusive and `before` is exclusive of a whole local day. Timestamps must carry `Z` or a numeric offset.
+
 **Read a session entry:**
 
 ```json
@@ -164,6 +166,7 @@ Tool replies are compact; oversized results spill to a private `pi-memoria-resul
 | `PI_CODING_AGENT_DIR` | Pi's agent directory; memoria defaults to its `memoria/` child and looks for managed ripgrep in its `bin/` child |
 | `PI_MEMORIA_DIR` | Override the single global memory directory |
 | `PI_MEMORIA_SESSION_DIRS` | JSON array of additional absolute session roots |
+| `PI_MEMORIA_TIMESTAMPS` | `utc` keeps stored timestamps unchanged in tool output; unset or any other value renders them in the host timezone with a numeric offset |
 
 ```text
 ~/.pi/agent/memoria/

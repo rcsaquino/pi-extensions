@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { SessionSearch } from "../src/sessions.ts";
@@ -7,6 +7,10 @@ import { temporary } from "./helpers.ts";
 
 function message(id: string, content: string, role = "user", timestamp = "2025-03-04T05:06:07.000Z") {
   return { type: "message", id, parentId: "parent", timestamp, message: { role, content } };
+}
+
+function chained(id: string, content: string, parentId: string | null, role = "user", timestamp = "2025-03-04T05:06:07.000Z") {
+  return { type: "message", id, parentId, timestamp, message: { role, content } };
 }
 
 async function file(path: string, entries: unknown[]) {
@@ -75,7 +79,7 @@ test("session pagination can enumerate every entry without silent clipping", asy
   assert.equal((await search.search({ query: "", offset: 75 })).results.length, 1);
 });
 
-test("role/date filters apply to decoded entries, with an exclusive upper date boundary", async (t) => {
+test("role/date filters bound whole local days and stay exclusive at the upper end", async (t) => {
   const root = await temporary(t);
   await file(join(root, "dates.jsonl"), [
     message("a", "deadline", "user", "2025-03-03T23:59:59Z"),
@@ -83,10 +87,12 @@ test("role/date filters apply to decoded entries, with an exclusive upper date b
     message("c", "deadline", "assistant", "2025-03-04T01:00:00Z"),
     message("d", "deadline", "user", "2025-03-05T00:00:00Z"),
   ]);
-  const search = new SessionSearch(() => [root]);
+  // Asia/Manila is UTC+8: a and b fall on 4 March locally, d on 5 March.
+  const search = new SessionSearch(() => [root], undefined, undefined, "Asia/Manila");
   const page = await search.search({ query: "deadline", role: "user", after: "2025-03-04", before: "2025-03-05" });
-  assert.deepEqual(page.results.map((item) => item.entry_id), ["b"]);
+  assert.deepEqual(page.results.map((item) => item.entry_id), ["a", "b"]);
   await assert.rejects(search.search({ after: "yesterday" }), /ISO/u);
+  await assert.rejects(search.search({ after: "2025-02-31" }), /ISO/u);
 });
 
 test("Unicode simple case folding, structured numeric values and keys remain searchable", async (t) => {
@@ -122,6 +128,119 @@ test("long entries remain fully readable and citations cannot read outside sessi
   const outside = join(await temporary(t), "outside.jsonl");
   await file(outside, [message("no", "not inside root")]);
   await assert.rejects(search.read(outside), /inside a configured/u);
+});
+
+test("read windows collect consecutive entries forward, backward, and around", async (t) => {
+  const root = await temporary(t);
+  const path = join(root, "window.jsonl");
+  await file(path, [
+    { type: "session", version: 3, id: "session-1", cwd: "/work" },
+    chained("a", "alpha", "session-1"),
+    chained("b", "bravo", "a"),
+    chained("c", "charlie", "b"),
+    chained("d", "delta", "c"),
+    chained("e", "echo", "d"),
+  ]);
+  const search = new SessionSearch(() => [root]);
+
+  const forward = await search.readWindow(path, 2, { limit: 3 });
+  assert.deepEqual(forward.entries.map((item) => item.entry_id), ["a", "b", "c"]);
+  assert.equal(forward.from_line, 2);
+  assert.equal(forward.to_line, 4);
+  assert.equal(forward.next_line, 5);
+  assert.equal(forward.previous_line, 1);
+  assert.equal(forward.branch_break, false);
+  assert.equal(forward.entries[0]!.citation, `${path}:2`);
+
+  const backward = await search.readWindow(path, 5, { limit: 3, direction: "backward" });
+  assert.deepEqual(backward.entries.map((item) => item.entry_id), ["b", "c", "d"]);
+  assert.equal(backward.from_line, 3);
+  assert.equal(backward.to_line, 5);
+  assert.equal(backward.previous_line, 2);
+  assert.equal(backward.next_line, 6);
+
+  const around = await search.readWindow(path, 4, { limit: 5, direction: "around" });
+  assert.deepEqual(around.entries.map((item) => item.entry_id), ["a", "b", "c", "d", "e"]);
+  assert.equal(around.from_line, 2);
+  assert.equal(around.to_line, 6);
+  assert.equal(around.previous_line, 1);
+});
+
+test("read windows stop at a branch break and clip long entries", async (t) => {
+  const root = await temporary(t);
+  const branch = join(root, "branch.jsonl");
+  await file(branch, [
+    chained("a", "alpha", null),
+    chained("b", "bravo", "a"),
+    chained("c", "charlie", "other-branch"),
+    chained("d", "delta", "c"),
+  ]);
+  const search = new SessionSearch(() => [root]);
+  const window = await search.readWindow(branch, 1, { limit: 10 });
+  assert.deepEqual(window.entries.map((item) => item.entry_id), ["a", "b"]);
+  assert.equal(window.branch_break, true);
+  assert.equal(window.next_line, 3);
+
+  const long = join(root, "long-window.jsonl");
+  await file(long, [chained("long", "x".repeat(2_000), null)]);
+  const clipped = await search.readWindow(long, 1, { limit: 1 });
+  assert.equal(clipped.entries[0]!.text_clipped, true);
+  assert.ok(clipped.entries[0]!.text.length <= 801);
+  assert.ok(clipped.entries[0]!.full_characters > 2_000);
+});
+
+test("session list derives metadata, filters, sorts, and counts on request", async (t) => {
+  const root = await temporary(t);
+  const older = join(root, "2025-03-04T01-00-00-000Z_old-session.jsonl");
+  const newer = join(root, "2025-03-05T01-00-00-000Z_new-session.jsonl");
+  const plain = join(root, "plain.jsonl");
+  await file(older, [
+    { type: "session", version: 3, id: "old-session", cwd: "/work/alpha" },
+    chained("a", "alpha question", null, "user", "2025-03-04T01:00:00Z"),
+    chained("b", "alpha answer", "a", "assistant", "2025-03-04T01:01:00Z"),
+  ]);
+  await file(newer, [
+    { type: "session", version: 3, id: "new-session", cwd: "/work/beta" },
+    chained("c", "beta question", null, "user", "2025-03-05T01:00:00Z"),
+  ]);
+  await file(plain, [chained("d", "plain question", null)]);
+  await utimes(plain, new Date("2025-03-03T00:00:00Z"), new Date("2025-03-03T00:00:00Z"));
+
+  const search = new SessionSearch(() => [root], undefined, undefined, "Asia/Manila");
+  const page = await search.list({});
+  assert.deepEqual(page.sessions.map((item) => item.session_id), ["new-session", "old-session", null]);
+  assert.equal(page.sessions[0]!.first_user, "beta question");
+  assert.equal(page.sessions[0]!.cwd, "/work/beta");
+  assert.equal(page.sessions[0]!.last_at, "2025-03-05T01:00:00Z");
+  assert.equal(page.sessions[0]!.bytes > 0, true);
+  assert.equal(page.sessions[1]!.project, "/work/alpha");
+
+  const filtered = await search.list({ project: "alpha" });
+  assert.deepEqual(filtered.sessions.map((item) => item.session_id), ["old-session"]);
+  const dated = await search.list({ after: "2025-03-05", before: "2025-03-06" });
+  assert.deepEqual(dated.sessions.map((item) => item.session_id), ["new-session"]);
+
+  const first = await search.list({ limit: 1 });
+  assert.equal(first.next_offset, 1);
+  const second = await search.list({ limit: 1, offset: 1 });
+  assert.equal(second.sessions[0]!.session_id, "old-session");
+
+  const stats = await search.list({ stats: true });
+  assert.equal(stats.sessions[0]!.entries, 2);
+  assert.equal(stats.sessions[0]!.user_messages, 1);
+  assert.equal(stats.sessions[1]!.entries, 3);
+  assert.equal(stats.sessions[2]!.entries, 1);
+});
+
+test("session list never traverses symlinks or lists files outside a root", async (t) => {
+  const root = await temporary(t);
+  const outside = await temporary(t);
+  await file(join(outside, "secret.jsonl"), [chained("secret", "secret", null)]);
+  await symlink(outside, join(root, "linked-directory"));
+  await symlink(join(outside, "secret.jsonl"), join(root, "linked.jsonl"));
+  const page = await new SessionSearch(() => [root]).list();
+  assert.equal(page.sessions.length, 0);
+  assert.equal(page.exhausted, true, JSON.stringify(page.warnings));
 });
 
 test("in-root symlinks cannot expose session files outside a configured root", async (t) => {
@@ -177,13 +296,22 @@ test("session search cancels child processes and reports timeouts", async (t) =>
   const executable = join(root, "slow-rg");
   await writeFile(executable, `#!${process.execPath}\nsetInterval(() => {}, 1000);\n`, { mode: 0o700 });
   const search = new SessionSearch(() => [root], executable);
-  const page = await search.search({ query: "x", timeout_ms: 30 });
+  const page = await search.search({ query: "x", timeout_ms: 300 });
   assert.equal(page.exhausted, false);
   assert.ok(page.warnings.some((value) => value.includes("timed out")));
   const controller = new AbortController();
   const work = search.search({ query: "x" }, controller.signal);
   setTimeout(() => controller.abort(), 30);
   await assert.rejects(work, /abort/iu);
+});
+
+test("a search killed mid-record at timeout reports the timeout instead of throwing", async (t) => {
+  const root = await temporary(t);
+  const executable = join(root, "cutoff-rg");
+  await writeFile(executable, `#!${process.execPath}\nprocess.stdout.write('{"type":"match","data":{');\nsetInterval(() => {}, 1000);\n`, { mode: 0o700 });
+  const page = await new SessionSearch(() => [root], executable).search({ query: "x", timeout_ms: 300 });
+  assert.equal(page.exhausted, false);
+  assert.ok(page.warnings.some((value) => value.includes("timed out")));
 });
 
 test("in-root symlinked archives are searchable, deduplicated, and readable through their scoped path", async (t) => {

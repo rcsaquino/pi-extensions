@@ -106,6 +106,16 @@ async function harness(t: TestContext, options: { sessionDirs?: string } = {}) {
 }
 
 
+test("memoria_add renders stored timestamps in the host timezone", async (t) => {
+  const h = await harness(t);
+  await h.dispatch("session_start");
+  const added = await h.call("memoria_add", { content: "Cats sleep in patches of sunlight.", tags: ["timestamp-check"] });
+  const line = added.text.split("\n").find((item) => item.startsWith("timestamps:"));
+  assert.ok(line, added.text);
+  assert.match(line, /^timestamps: created=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}; updated=/u);
+  assert.equal(added.details.memory.created_at.endsWith("Z"), true, "stored values stay UTC");
+});
+
 test("Pi loads the package, executes all five tools, injects content-only hot memory, and persists across sessions", async (t) => {
   const h = await harness(t);
   assert.deepEqual([...h.extension.tools.keys()].sort(), ["memoria_add", "memoria_delete", "memoria_edit", "memoria_search", "memoria_sessions"]);
@@ -155,6 +165,13 @@ test("Pi loads the package, executes all five tools, injects content-only hot me
   assert.equal(sessions.details.results[0].line, 1);
   assert.match(sessions.text, /a\.jsonl:1/u);
   assert.match((await h.call("memoria_sessions", { action: "read", path: h.sessionFile, line: 1 })).details.text, /We discussed/u);
+  const listed = await h.call("memoria_sessions", { action: "list" });
+  assert.equal(listed.details.sessions.length, 1);
+  assert.equal(listed.details.sessions[0].path, h.sessionFile);
+  assert.match(listed.text, /a\.jsonl:1/u);
+  const window = await h.call("memoria_sessions", { action: "read", path: h.sessionFile, line: 1, limit: 2 });
+  assert.equal(window.details.entries.length, 1);
+  assert.match(window.text, /lines 1-1/u);
 
   const hotEdit = await h.call("memoria_edit", { id, content: "Start every sentence with beep_boop twice.", tags: [], source: "" });
   assert.deepEqual(hotEdit.details.ignored_fields, ["tags", "source"]);

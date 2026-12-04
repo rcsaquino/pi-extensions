@@ -7,6 +7,7 @@ import { ExpectedError } from "./errors.ts";
 import type { HotMemory, HotSnapshot } from "./hot-memory.ts";
 import type { ProfileMemory, ProfileSnapshot } from "./profile-memory.ts";
 import { RESULT_BYTES } from "./text.ts";
+import { formatTimestamp } from "./timestamps.ts";
 
 export interface HotWriteResult extends HotSnapshot {
   cap: number;
@@ -84,6 +85,58 @@ export interface SessionSearchDetails {
   roots: string[];
   warnings: string[];
   candidate_entries: number;
+  elapsed_ms: number;
+  hint: string;
+}
+
+export type SessionDirection = "forward" | "backward" | "around";
+
+export interface SessionWindowEntry {
+  entry_type: string;
+  entry_id: string | null;
+  parent_id: string | null;
+  role: string | null;
+  timestamp: string | null;
+  text: string;
+  text_clipped: boolean;
+  full_characters: number;
+  line: number;
+  citation: string;
+}
+
+export interface SessionWindowDetails {
+  path: string;
+  citation: string;
+  from_line: number;
+  to_line: number;
+  entries: SessionWindowEntry[];
+  next_line: number | null;
+  previous_line: number | null;
+  branch_break: boolean;
+  warnings?: string[];
+  hint: string;
+}
+
+export interface SessionListItem {
+  path: string;
+  citation: string;
+  session_id: string | null;
+  project: string;
+  started_at: string;
+  last_at: string | null;
+  cwd: string | null;
+  bytes: number;
+  first_user: string | null;
+  entries?: number;
+  user_messages?: number;
+}
+
+export interface SessionListDetails {
+  sessions: SessionListItem[];
+  next_offset: number | null;
+  exhausted: boolean;
+  roots: string[];
+  warnings: string[];
   elapsed_ms: number;
   hint: string;
 }
@@ -243,7 +296,7 @@ export function renderLongTermWrite(operation: string, details: LongTermWriteRes
     `content: ${details.memory.content}`,
     `tags: ${tagList(details.memory.tags)}`,
     `source: ${details.memory.source || "(none)"}`,
-    `timestamps: created=${details.memory.created_at}; updated=${details.memory.updated_at}`,
+    `timestamps: created=${formatTimestamp(details.memory.created_at)}; updated=${formatTimestamp(details.memory.updated_at)}`,
   ];
   if (details.note) lines.push(`note: ${details.note}`);
   return lines.join("\n");
@@ -257,7 +310,7 @@ export function renderLongTermDelete(details: LongTermDeleteResult): string {
     `content: ${item.content}`,
     `tags: ${tagList(item.tags)}`,
     `source: ${item.source || "(none)"}`,
-    `timestamps: created=${item.created_at}; updated=${item.updated_at}`,
+    `timestamps: created=${formatTimestamp(item.created_at)}; updated=${formatTimestamp(item.updated_at)}`,
     "note: Explicit deletion does not erase original sessions or earlier backups.",
   ].join("\n");
 }
@@ -272,19 +325,19 @@ export function renderSearch(details: SearchDetails): string {
       lines.push(
         `[${row.id}] store=hot; priority=${row.priority}; revision=${row.revision}`,
         `${row.content}${row.content_clipped ? " …" : ""}`,
-        `source: hot memory; created ${row.created_at}; updated ${row.updated_at}`,
+        `source: hot memory; created ${formatTimestamp(row.created_at)}; updated ${formatTimestamp(row.updated_at)}`,
       );
     } else if (row.store === "profile") {
       lines.push(
         `[${row.id}] store=profile; revision=${row.revision}`,
         `${row.content}${row.content_clipped ? " …" : ""}`,
-        `source: profile memory; created ${row.created_at}; updated ${row.updated_at}`,
+        `source: profile memory; created ${formatTimestamp(row.created_at)}; updated ${formatTimestamp(row.updated_at)}`,
       );
     } else {
       lines.push(
         `[${row.id}] store=long_term; revision=${row.revision}; tags=[${row.tags.join(", ")}]`,
         `${row.content}${row.content_clipped ? " …" : ""}`,
-        `source: ${row.source || "(none)"}; created ${row.created_at}; updated ${row.updated_at}`,
+        `source: ${row.source || "(none)"}; created ${formatTimestamp(row.created_at)}; updated ${formatTimestamp(row.updated_at)}`,
       );
     }
   }
@@ -297,7 +350,7 @@ export function renderMemoryRead(details: MemoryReadDetails): string {
   if (details.store === "hot") {
     return [
       `memoria_search: id=${details.id}; store=hot; priority=${details.priority}; revision=${details.revision}`,
-      `timestamps: created=${details.created_at}; updated=${details.updated_at}`,
+      `timestamps: created=${formatTimestamp(details.created_at)}; updated=${formatTimestamp(details.updated_at)}`,
       `content (characters ${details.content.length} of ${details.total_characters}):`,
       details.content,
       `next_text_offset=${details.next_text_offset ?? "null"}`,
@@ -306,7 +359,7 @@ export function renderMemoryRead(details: MemoryReadDetails): string {
   if (details.store === "profile") {
     return [
       `memoria_search: id=${details.id}; store=profile; revision=${details.revision}`,
-      `timestamps: created=${details.created_at}; updated=${details.updated_at}`,
+      `timestamps: created=${formatTimestamp(details.created_at)}; updated=${formatTimestamp(details.updated_at)}`,
       `content (characters ${details.content.length} of ${details.total_characters}):`,
       details.content,
       `next_text_offset=${details.next_text_offset ?? "null"}`,
@@ -315,7 +368,7 @@ export function renderMemoryRead(details: MemoryReadDetails): string {
   return [
     `memoria_search: id=${details.id}; store=long_term; revision=${details.revision}`,
     `tags: ${tagList(details.tags)}; source: ${details.source || "(none)"}`,
-    `timestamps: created=${details.created_at}; updated=${details.updated_at}`,
+    `timestamps: created=${formatTimestamp(details.created_at)}; updated=${formatTimestamp(details.updated_at)}`,
     `content (characters ${details.content.length} of ${details.total_characters}):`,
     details.content,
     `next_text_offset=${details.next_text_offset ?? "null"}`,
@@ -331,7 +384,7 @@ export function renderSessionSearch(details: SessionSearchDetails): string {
   for (const hit of details.results) {
     const ids = [hit.entry_id ? `entry=${hit.entry_id}` : undefined, hit.parent_id ? `parent=${hit.parent_id}` : undefined].filter(Boolean).join("; ");
     lines.push(
-      `[${hit.entry_type}${hit.role ? `/${hit.role}` : ""}] ${hit.citation}${ids ? `; ${ids}` : ""}${hit.timestamp ? `; time=${hit.timestamp}` : ""}${hit.text_clipped ? "; preview clipped" : ""}`,
+      `[${hit.entry_type}${hit.role ? `/${hit.role}` : ""}] ${hit.citation}${ids ? `; ${ids}` : ""}${hit.timestamp ? `; time=${formatTimestamp(hit.timestamp)}` : ""}${hit.text_clipped ? "; preview clipped" : ""}`,
       hit.text,
     );
   }
@@ -342,7 +395,7 @@ export function renderSessionSearch(details: SessionSearchDetails): string {
 
 export function renderSessionRead(details: SessionReadDetails): string {
   const lines = [
-    `memoria_sessions: read ${details.citation}; type=${details.entry_type}; role=${details.role ?? "(none)"}; entry_id=${details.entry_id ?? "(none)"}; parent_id=${details.parent_id ?? "(none)"}; timestamp=${details.timestamp ?? "(none)"}`,
+    `memoria_sessions: read ${details.citation}; type=${details.entry_type}; role=${details.role ?? "(none)"}; entry_id=${details.entry_id ?? "(none)"}; parent_id=${details.parent_id ?? "(none)"}; timestamp=${details.timestamp ? formatTimestamp(details.timestamp) : "(none)"}`,
   ];
   for (const warning of details.warnings ?? []) lines.push(`warning: ${warning}`);
   lines.push(
@@ -351,5 +404,41 @@ export function renderSessionRead(details: SessionReadDetails): string {
     `next_text_offset=${details.next_text_offset ?? "null"}; next_line=${details.next_line}`,
     `hint: ${details.hint}`,
   );
+  return lines.join("\n");
+}
+
+export function renderSessionWindow(details: SessionWindowDetails): string {
+  const lines = [
+    `memoria_sessions: read lines ${details.from_line}-${details.to_line} (${details.entries.length} entries); branch=${details.branch_break ? "break" : "linear"}; previous_line=${details.previous_line ?? "null"}; next_line=${details.next_line ?? "null"}`,
+  ];
+  for (const warning of details.warnings ?? []) lines.push(`warning: ${warning}`);
+  for (const entry of details.entries) {
+    const ids = [entry.entry_id ? `entry=${entry.entry_id}` : undefined, entry.parent_id ? `parent=${entry.parent_id}` : undefined].filter(Boolean).join("; ");
+    lines.push(
+      `[${entry.line}] ${entry.entry_type}${entry.role ? `/${entry.role}` : ""} ${entry.citation}${ids ? `; ${ids}` : ""}${entry.timestamp ? `; time=${formatTimestamp(entry.timestamp)}` : ""}${entry.text_clipped ? `; clipped (${entry.full_characters} characters)` : ""}`,
+      entry.text,
+    );
+  }
+  lines.push(`hint: ${details.hint}`);
+  return lines.join("\n");
+}
+
+export function renderSessionList(details: SessionListDetails): string {
+  const lines = [
+    `memoria_sessions: list ${details.sessions.length} session(s); next_offset=${details.next_offset ?? "null"}; exhausted=${details.exhausted}`,
+    `roots (${details.roots.length}): ${details.roots.join(", ") || "(none)"}`,
+  ];
+  for (const warning of details.warnings) lines.push(`warning: ${warning}`);
+  for (const session of details.sessions) {
+    const last = session.last_at ? ` .. ${formatTimestamp(session.last_at)}` : "";
+    const counts = session.entries === undefined ? "" : `; entries=${session.entries}; user_messages=${session.user_messages ?? 0}`;
+    lines.push(
+      `${formatTimestamp(session.started_at)}${last}; project=${session.project}; session=${session.session_id ?? "(unnamed)"}; bytes=${session.bytes}${counts}`,
+      `  first: ${session.first_user ?? "(none)"}`,
+      `  path: ${session.citation}`,
+    );
+  }
+  if (!details.sessions.length) lines.push("No sessions on this page. Check the filters, warnings, and roots before concluding that nothing exists.");
+  lines.push(`hint: ${details.hint}`);
   return lines.join("\n");
 }

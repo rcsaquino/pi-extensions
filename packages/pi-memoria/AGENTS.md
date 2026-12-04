@@ -33,7 +33,8 @@ From this package directory; from the monorepo root, use `npm --prefix packages/
 - `src/profile-memory.ts`: pure profile-memory model, rendered prompt block, and non-evicting capacity diagnostics. Persistence lives in `database.ts`.
 - `src/errors.ts`: stable expected-error codes and SQLite failure classification.
 - `src/results.ts`: compact model-facing rendering, UTF-8 byte budgeting, spill files, and the tool error boundary.
-- `src/sessions.ts`: streaming ripgrep search of all JSONL branches and paginated source reads.
+- `src/timestamps.ts`: display-only timezone rendering of stored UTC timestamps.
+- `src/sessions.ts`: streaming ripgrep search of all JSONL branches, paginated source reads, windowed reads, and derived session listing.
 - `src/text.ts`: validation helpers, including single-line hot validation.
 - `test/`: behavioral tests and isolated fixtures; `scripts/benchmark.ts`: local benchmark.
 

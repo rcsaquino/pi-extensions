@@ -126,6 +126,7 @@ export interface GenerateRequest {
   model: string;
   prompt: string;
   size?: string;
+  aspectRatio?: string;
   references?: ReferenceImage[];
   signal?: AbortSignal;
 }
@@ -175,19 +176,21 @@ function statusError(status: number): SafeError {
 
 /**
  * Direct call to POST /api/v1/images/generations with the stored key.
- * pi-ai Models.generateImages() uses chat/completions and returns 404 for
- * image models with a message to use the /api/v1/images endpoint, so this
- * client calls the Images API directly. No key, prompt, or raw body ever
- * appears in thrown errors.
+ * Pi 1.8 can route OpenRouter image models through the host image API, but
+ * this client owns the request so it can accept explicit pixel sizes, keep
+ * its own credential precedence, fall back to guarded URL downloads, and
+ * keep errors credential-safe. No key, prompt, or raw body ever appears in
+ * thrown errors.
  */
 export async function generateImageBytes(
   request: GenerateRequest,
   fetcher: Fetch = globalThis.fetch,
   resolveHost: ResolveHost = RESOLVE_HOST,
 ): Promise<GeneratedBytes> {
-  const { key, model, prompt, size, references, signal } = request;
+  const { key, model, prompt, size, aspectRatio, references, signal } = request;
   const body: Record<string, unknown> = { model, prompt };
   if (size) body["size"] = size;
+  if (aspectRatio) body["aspect_ratio"] = aspectRatio;
   if (references?.length) {
     const inputReferences: InputReference[] = references.map(image => ({ type: "image_url", image_url: { url: image.dataUrl } }));
     body["input_references"] = inputReferences;

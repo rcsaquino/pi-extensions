@@ -7,7 +7,7 @@ import { agentDir, readOpenRouterKey } from "../src/auth.ts";
 import { assertSafeDownloadUrl, generateImageBytes, isPrivateAddress } from "../src/client.ts";
 import { safeError, SafeError } from "../src/errors.ts";
 import { detectSavedMime, saveImage, slugify } from "../src/files.ts";
-import { MAX_REFERENCE_TOTAL_BYTES, readReferenceImages, resolveOutputPath, validateModel, validatePrompt, validateSize } from "../src/validate.ts";
+import { MAX_REFERENCE_TOTAL_BYTES, readReferenceImages, resolveOutputPath, validateAspectRatio, validateImageOptions, validateModel, validatePrompt, validateSize } from "../src/validate.ts";
 
 const scratch = process.env.PI_IMAGE_TEST_DIR || resolve(process.env.TMPDIR || "/tmp", "pi-image-tests");
 await mkdir(scratch, { recursive: true });
@@ -41,12 +41,24 @@ test("txt2img success posts JSON to the Images endpoint and saves verified bytes
   assert.equal(body.model, "openai/gpt-image-2.6-sunburst");
   assert.equal(body.prompt, "a red circle");
   assert.ok(!("input_references" in body));
+  assert.ok(!("aspect_ratio" in body));
   const saved = await saveImage(join(root, "artifacts"), generated.data, "A Red Circle!!");
   assert.equal(saved.mime, "image/png");
   assert.equal(saved.bytes, 2048);
   assert.match(saved.path, /artifacts\/image-a-red-circle-\d{8}-\d{6}-[0-9a-f]{6}\.png$/);
   assert.deepEqual(await readFile(saved.path), generated.data);
   assert.equal((await stat(saved.path)).mode & 0o777 & 0o077, 0);
+});
+
+test("tier size and aspect ratio are forwarded together", async _t => {
+  let captured: Record<string, unknown> = {};
+  const fetch = (async (_url: string, init: RequestInit) => {
+    captured = JSON.parse(String(init.body));
+    return imageJson(fakePng().toString("base64"));
+  }) as typeof globalThis.fetch;
+  await generateImageBytes({ key: "K", model: "m", prompt: "wide view", size: "2K", aspectRatio: "16:9" }, fetch);
+  assert.equal(captured["size"], "2K");
+  assert.equal(captured["aspect_ratio"], "16:9");
 });
 
 test("img2img encodes workspace references as input_references data URLs", async t => {
@@ -126,10 +138,26 @@ test("prompt, model, and size validation rejects bad input", () => {
   assert.equal(validateSize(undefined), undefined);
   assert.equal(validateSize("auto"), undefined);
   assert.equal(validateSize("2k"), "2K");
+  assert.equal(validateSize("512"), "512");
+  assert.equal(validateSize("768"), "768");
+  assert.equal(validateSize("1.5k"), "1.5K");
+  assert.equal(validateSize("2.5k"), "2.5K");
+  assert.equal(validateSize("3.5k"), "3.5K");
+  assert.equal(validateSize("8k"), "8K");
   assert.equal(validateSize("1024x1024"), "1024x1024");
   assert.throws(() => validateSize("huge"), /WIDTHxHEIGHT/);
   assert.throws(() => validateSize("100x100"), /between 256 and 4096/);
   assert.throws(() => validateSize("5000x5000"), /between 256 and 4096/);
+  assert.equal(validateAspectRatio(undefined), undefined);
+  assert.equal(validateAspectRatio("auto"), undefined);
+  assert.equal(validateAspectRatio(" 16:9 "), "16:9");
+  assert.equal(validateAspectRatio("2.35:1"), "2.35:1");
+  assert.throws(() => validateAspectRatio("wide"), /Aspect ratio/);
+  assert.throws(() => validateAspectRatio("16x9"), /Aspect ratio/);
+  assert.deepEqual(validateImageOptions("2K", "16:9"), { size: "2K", aspectRatio: "16:9" });
+  assert.deepEqual(validateImageOptions(undefined, "1:1"), { aspectRatio: "1:1" });
+  assert.deepEqual(validateImageOptions("1024x1024", "auto"), { size: "1024x1024" });
+  assert.throws(() => validateImageOptions("1024x1024", "16:9"), /cannot be combined/);
 });
 
 test("reference images stay inside the workspace with bounded count and size", async t => {

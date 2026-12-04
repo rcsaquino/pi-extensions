@@ -15,7 +15,11 @@ const MAX_MODEL_LENGTH = 128;
 const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.\-/]*$/;
 /** Explicit pixel sizes plus OpenRouter dimension tiers; "auto" omits the field. */
 const SIZE_PATTERN = /^\d+x\d+$/;
-const SIZE_TIERS = new Set(["1K", "2K", "4K"]);
+const SIZE_TIERS = new Set(["512", "768", "1K", "1.5K", "2K", "2.5K", "3.5K", "4K", "8K"]);
+const ASPECT_RATIOS = new Set([
+  "1:1", "1:2", "1:3", "1:4", "1:8", "2:1", "2:3", "3:1", "2.35:1", "3:2", "3:4", "4:1", "4:3", "4:5",
+  "5:2", "5:4", "5:7", "7:5", "8:1", "9:16", "16:9", "9:19.5", "19.5:9", "9:20", "20:9", "9:21", "21:9",
+]);
 
 export function validatePrompt(prompt: unknown): string {
   if (typeof prompt !== "string" || !prompt.trim()) throw new SafeError("A non-empty prompt is required.");
@@ -40,12 +44,41 @@ export function validateSize(size: unknown): string | undefined {
   const value = size.trim();
   if (value.toLowerCase() === "auto") return undefined;
   if (SIZE_TIERS.has(value.toUpperCase())) return value.toUpperCase();
-  if (!SIZE_PATTERN.test(value)) throw new SafeError("Size must be WIDTHxHEIGHT (256–4096 per side), a tier (1K, 2K, 4K), or auto.");
+  if (!SIZE_PATTERN.test(value)) throw new SafeError("Size must be WIDTHxHEIGHT (256–4096 per side), a resolution tier (512, 768, 1K, 1.5K, 2K, 2.5K, 3.5K, 4K, 8K), or auto.");
   const [width, height] = value.split("x").map(Number);
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 256 || height < 256 || width > 4096 || height > 4096) {
     throw new SafeError("Size dimensions must each be between 256 and 4096 pixels.");
   }
   return `${width}x${height}`;
+}
+
+export function validateAspectRatio(aspectRatio: unknown): string | undefined {
+  if (aspectRatio === undefined || aspectRatio === null) return undefined;
+  if (typeof aspectRatio !== "string" || !aspectRatio.trim()) return undefined;
+  const value = aspectRatio.trim();
+  if (value.toLowerCase() === "auto") return undefined;
+  if (!ASPECT_RATIOS.has(value)) {
+    throw new SafeError("Aspect ratio must be a normalized ratio such as 1:1, 16:9, or 9:16, or auto.");
+  }
+  return value;
+}
+
+export interface ImageOptions {
+  size?: string;
+  aspectRatio?: string;
+}
+
+/** Validate image shape options together; explicit pixels cannot carry an aspect ratio. */
+export function validateImageOptions(size: unknown, aspectRatio: unknown): ImageOptions {
+  const parsedSize = validateSize(size);
+  const parsedAspectRatio = validateAspectRatio(aspectRatio);
+  if (parsedSize && parsedAspectRatio && SIZE_PATTERN.test(parsedSize)) {
+    throw new SafeError("Aspect ratio cannot be combined with an explicit WIDTHxHEIGHT size; use a tier or omit size.");
+  }
+  return {
+    ...(parsedSize ? { size: parsedSize } : {}),
+    ...(parsedAspectRatio ? { aspectRatio: parsedAspectRatio } : {}),
+  };
 }
 
 export interface ReferenceImage {

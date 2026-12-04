@@ -12,8 +12,8 @@ The npm package is `@rcsaquino/pi-image`; the source directory remains `pi-image
 
 ## Requirements
 
-- Node.js **22.6+**, as declared by this package; the maintained offline suite is exercised on Node 26.12.0.
-- A Node-based Pi host using the `@earendil-works` namespace. The maintained offline baseline is Pi 1.6.0.
+- Node.js **22.6+**, as declared by this package; the maintained offline suite is exercised on Node 26.13.1.
+- A Node-based Pi host using the `@earendil-works` namespace. The maintained offline baseline is Pi 1.8.0.
 - An OpenRouter key, either `OPENROUTER_API_KEY` in a `.env` file or a login stored via Pi `/login` (`openrouter` entry in `<Pi agent directory>/auth.json`).
 
 Pi supplies the declared host peers. There are no runtime dependencies.
@@ -45,9 +45,9 @@ Resolved in this order:
 
 ## Images API note
 
-`pi-ai` `Models.generateImages()` sends image models through `chat/completions` and returns 404 for models such as `openai/gpt-image-2.6-sunburst` with a message to use the `/api/v1/images` endpoint. This extension therefore calls the Images API directly:
+`pi-ai` `Models.generateImages()` can now generate through OpenRouter's `POST /images` endpoint. Pi 1.8.0 exposes those models through the `openrouter-images` API, so the host no longer returns 404 for models such as `openai/gpt-image-2.6-sunburst`. This extension still calls the Images API directly for four reasons: explicit pixel sizes, URL fallback with SSRF checks, its own credential precedence, and fixed local errors.
 
-- `POST https://openrouter.ai/api/v1/images/generations` with `{ model, prompt, size?, input_references? }`.
+- `POST https://openrouter.ai/api/v1/images/generations` with `{ model, prompt, size?, aspect_ratio?, input_references? }`.
 - Reference images are sent as `input_references` entries (`{ type: "image_url", image_url: { url: "data:<mime>;base64,..." } }`), per the OpenRouter image-generation docs.
 - Responses are read from `data[0].b64_json` (with `media_type` when supplied), falling back to `data[0].url`, which is downloaded without credentials.
 
@@ -57,6 +57,7 @@ The default model is `openai/gpt-image-2.6-sunburst`; any pattern-validated Open
 
 ```ts
 generate_image({ prompt: "a quiet harbor at dawn" })
+generate_image({ prompt: "a wide harbor at dawn", aspectRatio: "16:9", size: "2K" })
 generate_image({ prompt: "make it watercolor", inputPaths: ["artifacts/harbor.png"] })
 generate_image({ prompt: "a red circle", size: "1024x1024", outputPath: "artifacts/circle.png" })
 generate_image({ prompt: "a study in blue", outputPath: "album/" })
@@ -67,7 +68,8 @@ generate_image({ prompt: "a study in blue", outputPath: "album/" })
 | `prompt` | yes | 1–4000 chars |
 | `model` | no | 1–128 chars, `^[A-Za-z0-9][A-Za-z0-9_./-]*$`; default `openai/gpt-image-2.6-sunburst` |
 | `inputPaths` | no | max 3 workspace files, 20 MB each and 32 MB total, PNG/JPEG/WebP/GIF |
-| `size` | no | `WIDTHxHEIGHT` (256–4096 per side), tier `1K`/`2K`/`4K`, or `auto` |
+| `size` | no | `WIDTHxHEIGHT` (256–4096 per side), tier `512`/`768`/`1K`/`1.5K`/`2K`/`2.5K`/`3.5K`/`4K`/`8K`, or `auto` |
+| `aspectRatio` | no | Normalized ratio such as `1:1`, `16:9`, or `9:16`, or `auto`; cannot combine with an explicit `WIDTHxHEIGHT` size |
 | `outputPath` | no | workspace-relative file, existing directory, or trailing-slash directory; must stay inside the Pi working directory; default `artifacts/`. An existing file is refused unless `overwrite: true`. |
 | `overwrite` | no | replace an existing output file atomically after a complete write; default `false` |
 

@@ -34,8 +34,13 @@ export function createIdleCompactor({ acquireBackgroundLease = undefined, onComp
     }
     if (!seed) return true;
     const seedAt = Date.parse(seed.timestamp) || 0;
-    return branch.some(entry => entry.type === 'message' && entry.message?.role === 'user' &&
-      (Date.parse(entry.timestamp) || 0) > seedAt);
+    // Copying the retained tail rewrites entry timestamps to seed time, so use the
+    // message's own time; otherwise copied turns look newer than the seed.
+    return branch.some(entry => {
+      if (entry.type !== 'message' || entry.message?.role !== 'user') return false;
+      const at = entry.message.timestamp;
+      return (typeof at === 'number' ? at : Date.parse(at ?? entry.timestamp) || 0) > seedAt;
+    });
   };
   const eligible = ctx => enabled && !suspended && !activeLease && ctx.isIdle() &&
     !ctx.hasPendingMessages() && hasNewMessages(ctx) && hasFreshUserTurn(ctx) &&

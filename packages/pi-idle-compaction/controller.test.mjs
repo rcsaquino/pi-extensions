@@ -204,10 +204,21 @@ test('a copied user message from before the seed does not count as a new turn', 
   assert.equal(s.calls.length, 0);
 });
 
+test('a copied user message written just after the seed is not a new turn', async () => {
+  const s = setup();
+  s.set({ tokens: 237_000, branch: seeded([{
+    type: 'message',
+    message: { role: 'user', timestamp: Date.parse(seedAt) - 60_000 },
+    timestamp: '2026-12-02T15:13:16.014Z',
+  }]) });
+  s.c.settled(s.ctx); await s.fire();
+  assert.equal(s.calls.length, 0, 'message time is older than the seed even though the entry was written after it');
+});
+
 test('a user turn after the seed admits compaction', async () => {
   const s = setup();
   s.set({ tokens: 237_000, id: 'after-seed',
-    branch: seeded([{ type: 'message', message: { role: 'user' }, timestamp: '2026-12-03T04:23:36.281Z' }]) });
+    branch: seeded([{ type: 'message', message: { role: 'user', timestamp: Date.parse('2026-12-03T04:23:36.281Z') }, timestamp: '2026-12-03T04:23:36.281Z' }]) });
   s.c.settled(s.ctx); await s.fire();
   assert.equal(s.calls.length, 1);
 });

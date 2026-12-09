@@ -43,6 +43,8 @@ Resolved in this order:
 
 `.env` parsing is minimal: `KEY=VALUE` lines, optional `export`, `#` comments, and quoted values. A missing key fails closed: `generate_image` reports that the OpenRouter key is missing. The key never appears in errors, logs, or tool results; provider error messages are not echoed at all.
 
+`PI_IMAGE_MODEL` sets the model used when a call omits `model`. It is read from the process environment, not from `.env`. An invalid value fails closed with a fixed error, and an explicit `model` argument always wins. When neither is set, generation fails closed; there is no built-in default.
+
 ## Images API note
 
 `pi-ai` `Models.generateImages()` can now generate through OpenRouter's `POST /images` endpoint. Pi 1.8.0 exposes those models through the `openrouter-images` API, so the host no longer returns 404 for models such as `openai/gpt-image-2.6-sunburst`. This extension still calls the Images API directly for four reasons: explicit pixel sizes, URL fallback with SSRF checks, its own credential precedence, and fixed local errors.
@@ -51,7 +53,7 @@ Resolved in this order:
 - Reference images are sent as `input_references` entries (`{ type: "image_url", image_url: { url: "data:<mime>;base64,..." } }`), per the OpenRouter image-generation docs.
 - Responses are read from `data[0].b64_json` (with `media_type` when supplied), falling back to `data[0].url`, which is downloaded without credentials.
 
-The default model is `openai/gpt-image-2.6-sunburst`; any pattern-validated OpenRouter image model id may be passed as `model`. There is no models-listing tool; the OpenRouter dashboard remains the model catalogue.
+The model is the per-call `model` argument when given, otherwise `PI_IMAGE_MODEL`. When neither is set, generation fails closed with a fixed error, so there is no built-in default. Any pattern-validated OpenRouter image model id may be used. There is no models-listing tool; the OpenRouter dashboard remains the model catalogue.
 
 ## Tool
 
@@ -66,7 +68,7 @@ generate_image({ prompt: "a study in blue", outputPath: "album/" })
 | Parameter | Required | Bounds |
 |---|---|---|
 | `prompt` | yes | 1–4000 chars |
-| `model` | no | 1–128 chars, `^[A-Za-z0-9][A-Za-z0-9_./-]*$`; default `openai/gpt-image-2.6-sunburst` |
+| `model` | no | 1–128 chars, `^[A-Za-z0-9][A-Za-z0-9_./-]*$`; default `PI_IMAGE_MODEL`; required when both are unset |
 | `inputPaths` | no | max 3 workspace files, 20 MB each and 32 MB total, PNG/JPEG/WebP/GIF |
 | `size` | no | `WIDTHxHEIGHT` (256–4096 per side), tier `512`/`768`/`1K`/`1.5K`/`2K`/`2.5K`/`3.5K`/`4K`/`8K`, or `auto` |
 | `aspectRatio` | no | Normalized ratio such as `1:1`, `16:9`, or `9:16`, or `auto`; cannot combine with an explicit `WIDTHxHEIGHT` size |
@@ -76,7 +78,7 @@ generate_image({ prompt: "a study in blue", outputPath: "album/" })
 The result is metadata only, never image bytes:
 
 ```json
-{ "path": "<cwd>/artifacts/image-a-quiet-harbor-20261014-120000.png", "bytes": 12345, "mime": "image/png", "model": "openai/gpt-image-2.6-sunburst", "references": 0 }
+{ "path": "<cwd>/artifacts/image-a-quiet-harbor-20261014-120000.png", "bytes": 12345, "mime": "image/png", "model": "google/gemini-nano-banana-3", "references": 0 }
 ```
 
 ## Limits and safety

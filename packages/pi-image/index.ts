@@ -13,7 +13,7 @@ export default function piImage(pi: ExtensionAPI): void {
     description: "Generate an image from a text prompt via the OpenRouter Images API (POST /api/v1/images/generations) using OPENROUTER_API_KEY from .env or the stored OpenRouter login. Optional inputPaths reference existing workspace images for image-to-image. Saves a verified PNG/JPEG under the Pi working directory (default artifacts/) and returns the saved path plus metadata only, never image bytes. When the user asks for an image, call this tool and report the saved file path. Generation may spend OpenRouter credits.",
     parameters: Type.Object({
       prompt: Type.String({ minLength: 1, maxLength: 4000, description: "Text description of the desired image" }),
-      model: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: "OpenRouter image model id; defaults to openai/gpt-image-2.6-sunburst" })),
+      model: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: "OpenRouter image model id; defaults to PI_IMAGE_MODEL and is required when that is unset" })),
       inputPaths: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: 3, description: "Workspace-relative reference images (max 3, 20 MB each, 32 MB total) for image-to-image" })),
       size: Type.Optional(Type.String({ description: "Output size like 1024x1024, a tier (512, 768, 1K, 1.5K, 2K, 2.5K, 3.5K, 4K, 8K), or auto" })),
       aspectRatio: Type.Optional(Type.String({ description: "Aspect ratio like 1:1, 16:9, or 9:16, or auto; cannot be combined with an explicit WIDTHxHEIGHT size" })),

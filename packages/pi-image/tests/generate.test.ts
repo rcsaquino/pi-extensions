@@ -32,13 +32,13 @@ test("txt2img success posts JSON to the Images endpoint and saves verified bytes
     seen.push({ url: String(url), init });
     return imageJson(fakePng().toString("base64"));
   }) as typeof globalThis.fetch;
-  const generated = await generateImageBytes({ key: "TEST-KEY", model: "openai/gpt-image-2.6-sunburst", prompt: "a red circle" }, fetch);
+  const generated = await generateImageBytes({ key: "TEST-KEY", model: "google/gemini-nano-banana-3", prompt: "a red circle" }, fetch);
   assert.equal(seen.length, 1);
   assert.equal(seen[0].url, "https://openrouter.ai/api/v1/images/generations");
   assert.equal(seen[0].init.method, "POST");
   assert.equal((seen[0].init.headers as Record<string, string>)["authorization"], "Bearer TEST-KEY");
   const body = JSON.parse(String(seen[0].init.body));
-  assert.equal(body.model, "openai/gpt-image-2.6-sunburst");
+  assert.equal(body.model, "google/gemini-nano-banana-3");
   assert.equal(body.prompt, "a red circle");
   assert.ok(!("input_references" in body));
   assert.ok(!("aspect_ratio" in body));
@@ -130,11 +130,11 @@ test("prompt, model, and size validation rejects bad input", () => {
   assert.throws(() => validatePrompt("   "), /non-empty/);
   assert.throws(() => validatePrompt("x".repeat(4001)), /exceeds 4000/);
   assert.equal(validatePrompt("  ok  "), "ok");
-  assert.equal(validateModel(undefined), "openai/gpt-image-2.6-sunburst");
-  assert.equal(validateModel(""), "openai/gpt-image-2.6-sunburst");
-  assert.throws(() => validateModel("has space"), /valid OpenRouter image/);
-  assert.throws(() => validateModel("x".repeat(129)), /valid OpenRouter image/);
-  assert.equal(validateModel("google/gemini-2.5-flash-image"), "google/gemini-2.5-flash-image");
+  assert.throws(() => validateModel(undefined, {}), /A model is required/);
+  assert.throws(() => validateModel("", {}), /A model is required/);
+  assert.throws(() => validateModel("has space", {}), /valid OpenRouter image/);
+  assert.throws(() => validateModel("x".repeat(129), {}), /valid OpenRouter image/);
+  assert.equal(validateModel("google/gemini-2.5-flash-image", {}), "google/gemini-2.5-flash-image");
   assert.equal(validateSize(undefined), undefined);
   assert.equal(validateSize("auto"), undefined);
   assert.equal(validateSize("2k"), "2K");
@@ -158,6 +158,16 @@ test("prompt, model, and size validation rejects bad input", () => {
   assert.deepEqual(validateImageOptions(undefined, "1:1"), { aspectRatio: "1:1" });
   assert.deepEqual(validateImageOptions("1024x1024", "auto"), { size: "1024x1024" });
   assert.throws(() => validateImageOptions("1024x1024", "16:9"), /cannot be combined/);
+});
+
+test("PI_IMAGE_MODEL sets the default model and explicit models win", () => {
+  assert.equal(validateModel(undefined, { PI_IMAGE_MODEL: " google/gemini-nano-banana-2.1 " }), "google/gemini-nano-banana-2.1");
+  assert.equal(validateModel("", { PI_IMAGE_MODEL: "google/gemini-nano-banana-2.1" }), "google/gemini-nano-banana-2.1");
+  assert.equal(validateModel("google/gemini-2.5-flash-image", { PI_IMAGE_MODEL: "google/gemini-nano-banana-2.1" }), "google/gemini-2.5-flash-image");
+  assert.equal(validateModel("google/gemini-2.5-flash-image", {}), "google/gemini-2.5-flash-image");
+  assert.throws(() => validateModel(undefined, { PI_IMAGE_MODEL: "   " }), /A model is required/);
+  assert.throws(() => validateModel(undefined, {}), /A model is required/);
+  assert.throws(() => validateModel(undefined, { PI_IMAGE_MODEL: "bad model" }), /PI_IMAGE_MODEL/);
 });
 
 test("reference images stay inside the workspace with bounded count and size", async t => {

@@ -5,9 +5,9 @@ Read this with [the monorepo instructions](https://github.com/rcsaquino/pi-exten
 ## Architecture
 
 - `index.ts`: distributable entry point; registers `generate_image` only.
-- `src/auth.ts`: `.env`/environment key resolution (`.env` first, then process environment), stored OpenRouter login (`openrouter` entry in `<agent-dir>/auth.json`) as fallback, Images endpoint and default model constants.
+- `src/auth.ts`: `.env`/environment key resolution (`.env` first, then process environment), stored OpenRouter login (`openrouter` entry in `<agent-dir>/auth.json`) as fallback, and the Images endpoint.
 - `src/errors.ts`: credential-safe `SafeError` and `safeError`.
-- `src/validate.ts`: prompt/model/size/aspect-ratio bounds, workspace-contained reference reads, workspace-contained output resolution.
+- `src/validate.ts`: prompt/model/size/aspect-ratio bounds, model resolution from `PI_IMAGE_MODEL`, workspace-contained reference reads, workspace-contained output resolution.
 - `src/client.ts`: direct `POST /api/v1/images/generations` calls with an injectable fetch transport, capped bodies, `aspect_ratio` and `input_references` encoding, `b64_json`/`url` handling, public-HTTPS download checks, and fixed local status errors.
 - `src/files.ts`: PNG/JPEG magic detection, lowercase-hyphenated filenames, verified saves.
 - `tests/`: fake-transport regression tests and an isolated real Pi loader/SDK check.

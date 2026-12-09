@@ -1,7 +1,6 @@
 import { constants } from "node:fs";
 import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
-import { DEFAULT_MODEL } from "./auth.ts";
 import { SafeError } from "./errors.ts";
 import { detectImageMime } from "./files.ts";
 import { canonicalRoot, OUTPUT_ESCAPE, rejectSymlinkComponents, within } from "./paths.ts";
@@ -28,14 +27,19 @@ export function validatePrompt(prompt: unknown): string {
   return text;
 }
 
-export function validateModel(model: unknown): string {
-  if (model === undefined || model === null) return DEFAULT_MODEL;
-  if (typeof model !== "string" || !model.trim()) return DEFAULT_MODEL;
-  const id = model.trim();
+function parseModelId(id: string, source: string): string {
   if (id.length > MAX_MODEL_LENGTH || !MODEL_PATTERN.test(id)) {
-    throw new SafeError("Model must be a valid OpenRouter image model id.");
+    throw new SafeError(`${source} must be a valid OpenRouter image model id.`);
   }
   return id;
+}
+
+export function validateModel(model: unknown, env: NodeJS.ProcessEnv = process.env): string {
+  const requested = typeof model === "string" ? model.trim() : "";
+  if (requested) return parseModelId(requested, "Model");
+  const configured = env.PI_IMAGE_MODEL?.trim();
+  if (configured) return parseModelId(configured, "PI_IMAGE_MODEL");
+  throw new SafeError("A model is required: pass model or set PI_IMAGE_MODEL.");
 }
 
 export function validateSize(size: unknown): string | undefined {

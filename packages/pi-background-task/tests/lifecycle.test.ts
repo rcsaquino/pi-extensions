@@ -3,11 +3,11 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { forceKill, terminate } from "../src/launch.ts";
-import { agentDir, prepareRun, readMeta, settleMeta, writeMeta, type RunMeta } from "../src/store.ts";
+import { agentDir, prepareRun, readMeta, sessionRoot, settleMeta, writeMeta, type RunMeta } from "../src/store.ts";
 
 const meta = (overrides: Partial<RunMeta> = {}): RunMeta => ({
   id: "bg-20261102-000000-aaaaaa", title: "t", parentSessionId: "parent", childSessionId: "child",
@@ -21,6 +21,21 @@ test("settled status maps every exit outcome once", () => {
   assert.equal(settleMeta(meta(), null, "killed").status, "killed");
   assert.equal(settleMeta(meta(), 0, "killed").status, "killed", "an explicit kill wins over code 0");
   assert.match(settleMeta(meta(), 1).finishedAt!, /^\d{4}-\d{2}-\d{2}T/);
+});
+
+test("agent directory override expands tilde and rejects relative paths", () => {
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  try {
+    assert.equal(agentDir({}), resolve(homedir(), ".pi", "agent"));
+    assert.equal(agentDir({ PI_CODING_AGENT_DIR: " ~ " }), resolve(homedir()));
+    assert.equal(agentDir({ PI_CODING_AGENT_DIR: "~/agent" }), resolve(homedir(), "agent"));
+    assert.equal(agentDir({ PI_CODING_AGENT_DIR: "/tmp/a/../b" }), resolve("/tmp/b"));
+    assert.throws(() => agentDir({ PI_CODING_AGENT_DIR: "relative/agent" }), /absolute path/u);
+    process.env.PI_CODING_AGENT_DIR = "relative/agent";
+    assert.throws(() => sessionRoot("parent"), /absolute path/u);
+  } finally {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previous;
+  }
 });
 
 test("caller ids cannot escape the run directory", async () => {

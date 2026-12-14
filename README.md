@@ -42,7 +42,7 @@ Each package installs on its own. None requires another package in this reposito
 
 | Package | npm name | Status |
 |---|---|---|
-| pi-memoria | `pi-memoria` | Published 0.6.0 |
+| pi-memoria | `pi-memoria` | Prepared 0.7.1 |
 | Telegram transport | `@rcsaquino/pi-telegram` | Pending first publication |
 | Image generation | `@rcsaquino/pi-image` | Pending first publication |
 | Idle compaction | `pi-idle-compaction` | Pending first publication |
@@ -81,7 +81,7 @@ The shared scripts run package-local commands; they do not require dependency ho
 npm --prefix packages/pi-telegram install --ignore-scripts --legacy-peer-deps --workspaces=false
 ```
 
-Use the same pattern with another package directory. This checkout does not commit package lockfiles; package-local `npm ci` is appropriate only when a usable lockfile has deliberately been supplied. Do not replace or consolidate the existing dependency trees merely to make the root workspace uniform.
+Use the same pattern with another package directory. The root `package-lock.json` is tracked for workspace metadata and release version updates; package-local lockfiles are not committed. Package-local `npm ci` is appropriate only when a usable lockfile has deliberately been supplied. Do not replace or consolidate the existing dependency trees merely to make the root workspace uniform.
 
 For development against an already installed Pi host:
 
@@ -122,7 +122,7 @@ Extensions execute with Pi's OS permissions. They are not sandboxes, and in-proc
 
 - Keep credentials, real memory, conversation archives, Telegram downloads/cursors/locks, and private runtime state outside source control.
 - Keep tests isolated from live providers, Telegram pollers, the real skill library, and global agent settings.
-- Background tasks incur normal model/tool usage and stop when their host exits. Idle compaction can incur a native summarization request when it runs.
+- Background tasks incur normal model/tool usage and keep running when their host exits; a restarted session recovers their results. Idle compaction can incur a native summarization request when it runs.
 - Background-task source does not lock workspace/resources or gate authorized foreground operations behind workers. Other integrations retain their independent admission/ownership contracts (for example Telegram's single poller).
 - Never delete an unknown active lock, automatically replay uncertain work, or describe an offline check as live acceptance.
 

@@ -52,6 +52,10 @@ export default function backgroundTask(pi: ExtensionAPI): void {
   const withRunLock = createRunLock();
   // Count-then-create must not interleave: parallel tool calls would exceed the cap.
   const withDispatchLock = createRunLock();
+  let generation = 0;
+  let active = true;
+  let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+  const isActive = (token: number): boolean => active && token === generation;
 
   function stopTimer(key: string): void {
     const timer = timers.get(key);
@@ -73,13 +77,15 @@ export default function backgroundTask(pi: ExtensionAPI): void {
   }
 
   /** Persist the settle status, announce it when owed, then record delivery. */
-  async function announce(meta: RunMeta): Promise<void> {
+  async function announce(meta: RunMeta, token = generation): Promise<void> {
+    if (!isActive(token)) return;
     if (!shouldNotify(meta)) {
       // Killed and helper runs have no follow-up turn to deliver.
       await writeMeta({ ...meta, notified: true });
       return;
     }
     const report = await readText(reportPath(meta.parentSessionId, meta.id));
+    if (!isActive(token)) return;
     await writeMeta({ ...meta, notified: sendNotice(meta, report) });
   }
 
@@ -115,29 +121,36 @@ export default function backgroundTask(pi: ExtensionAPI): void {
     return { text: header + page + more, total: body.length, offset };
   }
 
-  async function finalize(meta: RunMeta, exitCode: number | null, note?: string): Promise<void> {
+  async function finalize(meta: RunMeta, exitCode: number | null, note?: string, token = generation): Promise<void> {
+    if (!isActive(token)) return;
     const key = `${meta.parentSessionId}/${meta.id}`;
     if (finalized.has(key)) return;
     finalized.add(key);
     stopTimer(key);
 
     await withRunLock(key, async () => {
+      if (!isActive(token)) {
+        finalized.delete(key);
+        return;
+      }
       const current = (await readMeta(meta.parentSessionId, meta.id)) ?? meta;
       if (current.status !== "running") return;
 
       const updated = settleMeta(current, exitCode, note === "killed" || existsSync(killIntentPath(meta.parentSessionId, meta.id)) ? "killed" : note);
       // Persist the settled status before triggering a follow-up turn.
       if (shouldNotify(updated)) await writeMeta(updated);
-      await announce(updated);
+      await announce(updated, token);
     });
   }
 
-  async function maybeRemind(meta: RunMeta): Promise<void> {
+  async function maybeRemind(meta: RunMeta, token = generation): Promise<void> {
+    if (!isActive(token)) return;
     const key = `${meta.parentSessionId}/${meta.id}`;
     if (reminding.has(key)) return;
     reminding.add(key);
     try {
       await withRunLock(key, async () => {
+        if (!isActive(token)) return;
         const current = (await readMeta(meta.parentSessionId, meta.id)) ?? meta;
         const state = reminderState(current);
         if (state === "none") {
@@ -151,6 +164,7 @@ export default function backgroundTask(pi: ExtensionAPI): void {
         // Persist before sending: a failed write must not retrigger a follow-up every poll.
         await writeMeta(updated);
         live.set(key, updated);
+        if (!isActive(token)) return;
         pi.sendMessage(
           {
             customType: state === "remind" ? "background-task-eta" : "background-task-eta-missing",
@@ -168,51 +182,74 @@ export default function backgroundTask(pi: ExtensionAPI): void {
     }
   }
 
-  function watch(meta: RunMeta): void {
+  function watch(meta: RunMeta, token = generation): void {
+    if (!isActive(token)) return;
     const key = `${meta.parentSessionId}/${meta.id}`;
     live.set(key, meta);
     if (timers.has(key)) return;
     const timer = setInterval(() => {
+      if (!isActive(token)) return;
       void (async () => {
+        if (!isActive(token)) return;
         const current = live.get(key) ?? meta;
         if (processAlive(current.pid, current.childSessionId)) {
-          if (reminderState(current) !== "none") await maybeRemind(current);
+          if (reminderState(current) !== "none") await maybeRemind(current, token);
           return;
         }
-        await finalize(current, null);
+        await finalize(current, null, undefined, token);
       })().catch(() => {});
     }, POLL_MS);
     timer.unref?.();
     timers.set(key, timer);
   }
 
-  async function recover(ctx: ExtensionContext): Promise<void> {
+  async function recover(ctx: ExtensionContext, token = generation): Promise<void> {
+    if (!isActive(token)) return;
     const { id } = sessionRef(ctx);
     const runs = await listRuns(id);
+    if (!isActive(token)) return;
     for (const run of runs) {
+      if (!isActive(token)) return;
       if (run.status === "running") {
         if (processAlive(run.pid, run.childSessionId)) {
-          watch(run);
+          watch(run, token);
           continue;
         }
-        await finalize(run, null);
+        await finalize(run, null, undefined, token);
       } else if (!run.notified) {
-        await announce(run);
+        await announce(run, token);
       }
     }
   }
 
   pi.on("session_start", async (_event, ctx) => {
+    generation++;
+    active = true;
+    const token = generation;
+    if (recoveryTimer !== undefined) clearTimeout(recoveryTimer);
+    for (const timer of timers.values()) clearInterval(timer);
+    timers.clear();
+    live.clear();
     // Let the session finish initializing before injecting a recovered notice.
-    setTimeout(() => {
+    recoveryTimer = setTimeout(() => {
+      recoveryTimer = undefined;
       void (async () => {
-        await recover(ctx);
+        if (!isActive(token)) return;
+        await recover(ctx, token);
+        if (!isActive(token)) return;
         await pruneRuns(sessionRef(ctx).id);
       })().catch(() => {});
-    }, 500).unref?.();
+    }, 500);
+    recoveryTimer.unref?.();
   });
 
   pi.on("session_shutdown", () => {
+    generation++;
+    active = false;
+    if (recoveryTimer !== undefined) {
+      clearTimeout(recoveryTimer);
+      recoveryTimer = undefined;
+    }
     unregisterActiveWork();
     for (const timer of timers.values()) clearInterval(timer);
     timers.clear();
@@ -232,6 +269,7 @@ export default function backgroundTask(pi: ExtensionAPI): void {
     }, { additionalProperties: false }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     async execute(_callId, params, _signal, _update, ctx) {
+      const token = generation;
       return withDispatchLock("dispatch", async () => {
         if (depth() >= MAX_DEPTH) {
           throw new Error(`Background depth limit ${MAX_DEPTH} reached; finish this task instead of nesting further.`);
@@ -284,8 +322,8 @@ export default function backgroundTask(pi: ExtensionAPI): void {
 
         const started: RunMeta = { ...meta, pid: launched.pid };
         await writeMeta(started);
-        watch(started);
-        void launched.exited.then(code => finalize(started, code)).catch(() => {});
+        watch(started, token);
+        void launched.exited.then(code => finalize(started, code, undefined, token)).catch(() => {});
 
         const mode = purpose === "helper"
           ? "Helper mode; no notice will follow. Collect its report with background_wait or background_result."

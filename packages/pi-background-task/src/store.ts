@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 export type RunStatus = "running" | "done" | "failed" | "killed" | "unknown";
 /** Helper runs are collected by the caller. Standalone runs report with a notice. */
@@ -33,8 +33,15 @@ export interface RunMeta {
   etaPending?: string;
 }
 
-export function agentDir(): string {
-  return process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+export function agentDir(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.PI_CODING_AGENT_DIR?.trim();
+  if (!configured) return resolve(homedir(), ".pi", "agent");
+  const expanded = configured === "~" ? homedir()
+    : configured.startsWith("~/") ? join(homedir(), configured.slice(2)) : configured;
+  if (!expanded || !isAbsolute(expanded)) {
+    throw new Error("PI_CODING_AGENT_DIR must be an absolute path (or start with ~/).");
+  }
+  return resolve(expanded);
 }
 
 /** Locate every forked session file once; keys are child session ids. */

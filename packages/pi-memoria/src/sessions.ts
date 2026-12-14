@@ -480,9 +480,15 @@ export class SessionSearch {
         const decoded = decode(line);
         const previous = entries.at(-1);
         if (previous && decoded.parent_id !== null && previous.entry_id !== null && decoded.parent_id !== previous.entry_id) {
-          branchBreak = true;
-          nextLine = position;
-          break;
+          if (position <= lineNumber) {
+            // A break before the requested line starts its branch segment.
+            entries.length = 0;
+            bytes = 0;
+          } else {
+            branchBreak = true;
+            nextLine = position;
+            break;
+          }
         }
         const part = chunk(decoded.text, 0, 800);
         const item: SessionWindowEntry = {

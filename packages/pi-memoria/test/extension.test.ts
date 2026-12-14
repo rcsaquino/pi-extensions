@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import type { TObject } from "typebox";
 import { DefaultResourceLoader, ExtensionRunner, ModelRegistry, ModelRuntime, SessionManager, SettingsManager, type BeforeAgentStartEvent } from "@earendil-works/pi-coding-agent";
+import { MemoryDatabase } from "../src/database.ts";
 import { ExpectedError } from "../src/errors.ts";
 import { pruneSpillFiles, toolError } from "../src/results.ts";
 import { makeForeignOwned, temporary } from "./helpers.ts";
@@ -218,6 +219,29 @@ for (const unavailable of [false, true]) {
     } finally { if (originalPath === undefined) delete process.env.PATH; else process.env.PATH = originalPath; }
   });
 }
+
+test("evicting old remembered roots reports the count without counting re-added configured roots", async (t) => {
+  const h = await harness(t);
+  const configured = join(h.directory, "archive");
+  const oldRoots = [configured, ...Array.from({ length: 99 }, (_, index) => join(h.directory, "old", String(index)))];
+  const seeded = new MemoryDatabase(join(h.memoryDir, "memoria.sqlite"));
+  try {
+    assert.equal(seeded.rememberRoots(oldRoots).length, 0);
+  } finally { seeded.close(); }
+  process.env.PI_MEMORIA_SESSION_DIRS = JSON.stringify([configured]);
+
+  await h.dispatch("session_start");
+  const event = await h.renderPrompt();
+  assert.match(h.section(event), /REMEMBERED SESSION ROOTS EVICTED: 1 older custom root\(s\)/u);
+
+  const current = new MemoryDatabase(join(h.memoryDir, "memoria.sqlite"));
+  try {
+    const roots = current.roots();
+    assert.ok(roots.includes(resolve(h.root)));
+    assert.ok(roots.includes(resolve(configured)), "configured root is re-added after session-derived roots");
+    assert.equal(roots.includes(resolve(oldRoots[1]!)), false);
+  } finally { current.close(); }
+});
 
 test("malformed PI_MEMORIA_SESSION_DIRS falls back safely and reports the configuration problem", async (t) => {
   const h = await harness(t, { sessionDirs: "not-json" });

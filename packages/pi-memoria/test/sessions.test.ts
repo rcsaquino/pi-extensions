@@ -189,6 +189,41 @@ test("read windows stop at a branch break and clip long entries", async (t) => {
   assert.ok(clipped.entries[0]!.full_characters > 2_000);
 });
 
+test("read windows keep the branch segment containing the requested line", async (t) => {
+  const root = await temporary(t);
+  const path = join(root, "branch-target.jsonl");
+  await file(path, [
+    chained("z", "zero", null),
+    chained("a", "alpha", "z"),
+    chained("b", "bravo", "z"),
+    chained("c", "charlie", "b"),
+    chained("d", "delta", "c"),
+    chained("e", "echo", "other"),
+  ]);
+  const search = new SessionSearch(() => [root]);
+
+  const backward = await search.readWindow(path, 4, { limit: 4, direction: "backward" });
+  assert.deepEqual(backward.entries.map((item) => item.entry_id), ["b", "c"]);
+  assert.equal(backward.from_line, 3);
+  assert.equal(backward.to_line, 4);
+  assert.equal(backward.previous_line, 2);
+  assert.equal(backward.next_line, 5);
+  assert.equal(backward.branch_break, false);
+
+  const targetAtBreak = await search.readWindow(path, 3, { limit: 3, direction: "backward" });
+  assert.deepEqual(targetAtBreak.entries.map((item) => item.entry_id), ["b"]);
+  assert.equal(targetAtBreak.from_line, 3);
+  assert.equal(targetAtBreak.to_line, 3);
+
+  const around = await search.readWindow(path, 4, { limit: 5, direction: "around" });
+  assert.deepEqual(around.entries.map((item) => item.entry_id), ["b", "c", "d"]);
+  assert.equal(around.from_line, 3);
+  assert.equal(around.to_line, 5);
+  assert.equal(around.previous_line, 2);
+  assert.equal(around.branch_break, true);
+  assert.equal(around.next_line, 6);
+});
+
 test("session list derives metadata, filters, sorts, and counts on request", async (t) => {
   const root = await temporary(t);
   const older = join(root, "2025-03-04T01-00-00-000Z_old-session.jsonl");

@@ -15,7 +15,7 @@ README.md documents the product; this file documents how to change this package.
 
 From this package directory; from the monorepo root, use `npm --prefix packages/pi-memoria` before the same operation.
 
-- `npm install --ignore-scripts --legacy-peer-deps --workspaces=false`: install package-local development dependencies. No lockfile is currently committed; use `npm ci` only after a usable lock is deliberately supplied.
+- `npm install --ignore-scripts --legacy-peer-deps --workspaces=false`: install package-local development dependencies. No package-local lockfile is currently committed; use `npm ci` only after a usable lock is deliberately supplied.
 - `npm run check`: strict TypeScript checking.
 - `npm test`: storage, concurrency, retrieval, and Pi integration tests; uses temporary directories.
 - `npm run verify`: typecheck and tests.

@@ -38,7 +38,8 @@ function harness() {
   backgroundTask(pi);
   const ctx = { sessionManager: { getSessionId: () => PARENT, getSessionFile: () => join(root, "session.jsonl") }, cwd: root } as unknown as ExtensionContext;
   const start = () => handlers.get("session_start")!({} as never, ctx as never);
-  return { notices, start, tools, ctx };
+  const shutdown = () => handlers.get("session_shutdown")!({} as never);
+  return { notices, start, shutdown, tools, ctx };
 }
 
 async function until(predicate: () => boolean, timeout = 4000): Promise<void> {
@@ -49,6 +50,26 @@ async function until(predicate: () => boolean, timeout = 4000): Promise<void> {
   }
   await delay(200);
 }
+
+test("session_shutdown cancels recovery before it mutates runs or announces", async (t) => {
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const settled = meta("bg-20261102-000000-shut01", {
+    status: "done", exitCode: 0, finishedAt: recentFinish, notified: false,
+  });
+  const dead = meta("bg-20261102-000000-shut02");
+  await prepareRun(settled);
+  await prepareRun(dead);
+  await writeFile(reportPath(PARENT, settled.id), "late report\n");
+  const { notices, start, shutdown } = harness();
+
+  await start();
+  await shutdown();
+  await delay(900);
+
+  assert.equal(notices.length, 0, "shutdown must cancel the scheduled recovery");
+  assert.equal((await readMeta(PARENT, settled.id))?.notified, false, "shutdown must stop recovery side effects");
+  assert.equal((await readMeta(PARENT, dead.id))?.status, "running", "shutdown must not finalize runs");
+});
 
 test("recover silences an unnotified killed run and never announces it", async (t) => {
   t.after(() => rm(root, { recursive: true, force: true }));

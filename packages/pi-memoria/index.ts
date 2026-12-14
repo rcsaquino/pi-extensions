@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { configuration } from "./src/config.ts";
@@ -82,11 +82,13 @@ export default function memoria(pi: ExtensionAPI) {
       // bound can never evict a root an operator explicitly configured.
       const sessionRoots = [current.context.sessionManager.getSessionDir(), ...(sessionFile ? [dirname(sessionFile)] : [])];
       const configuredRoots = current.config.sessionRoots;
-      db.rememberRoots(sessionRoots);
-      db.rememberRoots(configuredRoots);
+      const evicted = new Set([
+        ...db.rememberRoots(sessionRoots),
+        ...db.rememberRoots(configuredRoots),
+      ]);
       const kept = new Set(db.roots());
-      current.rootsEvicted = [...new Set([...sessionRoots, ...configuredRoots].map((root) => resolve(root)))]
-        .filter((root) => !kept.has(root)).length;
+      for (const root of kept) evicted.delete(root);
+      current.rootsEvicted = evicted.size;
     } catch (error) { db.close(); throw error; }
     return db;
   };

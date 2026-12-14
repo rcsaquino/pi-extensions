@@ -27,7 +27,7 @@ Install dependencies package by package, using that package's README. For exampl
 npm --prefix packages/pi-telegram install --ignore-scripts --legacy-peer-deps --workspaces=false
 ```
 
-This checkout does not commit package lockfiles. Use `npm ci` only with an existing usable package lockfile that has deliberately been supplied. Do not hand-edit lockfiles or dependency source files. Do not perform a root hoisting install or upgrade pinned Pi development versions as a side effect of an unrelated task.
+The root `package-lock.json` is tracked for workspace metadata and release version updates; package-local lockfiles are not committed. Use `npm ci` only with an existing usable package lockfile that has deliberately been supplied. Do not hand-edit lockfiles or dependency source files. Do not perform a root hoisting install or upgrade pinned Pi development versions as a side effect of an unrelated task.
 
 With an installed host, `npm run link-host` creates missing project-local host peer/compiler links or replaces dangling symlinks. It preserves working dependencies and does not resolve a working-but-wrong peer. Use `PI_HOST_PACKAGE_DIR` for nonstandard installations. Link repair is not authorization to install or modify Pi globally.
 

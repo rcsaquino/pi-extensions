@@ -13,7 +13,7 @@ npm --prefix packages/pi-background-task run check
 npm --prefix packages/pi-background-task test
 ```
 
-Tests are offline and cover prompt composition, notice framing, retention, settled-status mapping, run-id containment, process-group kill escalation, restart recovery, one-notice-per-run idempotency, helper and standalone dispatch, helper wait and timeout behavior, standalone wait rejection, and the no-system-prompt-contribution contract. The maintained baseline is Node 26.13.1 on Pi 1.8.0. Test files and package-local scripts are checkout-only and excluded from the tarball.
+Tests are offline and cover prompt composition, notice framing, retention, settled-status mapping, run-id containment, process-group kill escalation, restart recovery, one-notice-per-run idempotency, helper and standalone dispatch, helper wait and timeout behavior, standalone wait rejection, and the no-system-prompt-contribution contract. The maintained baseline is Node 26.12.0 on Pi 1.6.0. Test files and package-local scripts are checkout-only and excluded from the tarball.
 
 ## Architecture
 

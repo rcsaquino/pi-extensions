@@ -218,7 +218,7 @@ npm --prefix packages/pi-memoria run verify
 npm --prefix packages/pi-memoria run bench
 ```
 
-No package lockfile is currently committed, so `npm ci` is not a fresh-checkout setup command. The shared host-link helper preserves working dependencies and only repairs missing/broken links.
+No package-local lockfile is currently committed, so `npm ci` is not a fresh-checkout setup command. The shared host-link helper preserves working dependencies and only repairs missing/broken links.
 
 There is no build step: Pi loads `index.ts` directly. `src/database.ts` owns persistence, `src/hot-memory.ts` owns the hot model and prompt renderer, `src/profile-memory.ts` owns the profile model and capacity diagnostics, and `src/sessions.ts` owns session search; `index.ts` wires them to lifecycle events and the tool schemas. Tests use temporary directories, real SQLite FTS5, real `rg`, concurrent writers, and Pi's extension loader. Test and benchmark files are checkout-only and excluded from the published tarball. See [AGENTS.md](AGENTS.md) for architecture and contribution rules.
 

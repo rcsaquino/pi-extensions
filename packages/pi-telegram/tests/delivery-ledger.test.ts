@@ -14,8 +14,12 @@ const event: DeliveryEvent = { phase: "api_attempt", operation: "reply", outcome
 const ok = (result: unknown = {}) => Response.json({ ok: true, result });
 async function fixture(t: test.TestContext) {
   const root = await mkdtemp(resolve(scratch, "ledger-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
   const ledger = new DeliveryLedger(resolve(root, "diagnostics"));
+  t.after(async () => {
+    const deadline = Date.now() + 2_000;
+    while (ledger.pendingWrites && Date.now() < deadline) await ledger.flush(100);
+    await rm(root, { recursive: true, force: true });
+  });
   const config: Config = { token: "SYNTHETIC-SECRET-TOKEN", allowed: new Set(["123"]), dataDir: root };
   const read = async () => { while (ledger.pendingWrites) await ledger.flush(); return (await readDeliveryLedger(ledger.path, { limit: 200 })).records; };
   return { root, ledger, config, read, api: (fetcher: Fetch, retryDelays?: readonly number[]) => new TelegramApi(config, fetcher, ledger, retryDelays) };

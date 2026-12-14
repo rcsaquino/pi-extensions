@@ -49,6 +49,7 @@ export default function backgroundTask(pi: ExtensionAPI): void {
   const unregisterActiveWork = registerActiveWorkProvider(createActiveWorkProvider(live));
   const finalized = new Set<string>();
   const reminding = new Set<string>();
+  const exits = new Map<string, Promise<number | null>>();
   const withRunLock = createRunLock();
   // Count-then-create must not interleave: parallel tool calls would exceed the cap.
   const withDispatchLock = createRunLock();
@@ -125,6 +126,13 @@ export default function backgroundTask(pi: ExtensionAPI): void {
     if (!isActive(token)) return;
     const key = `${meta.parentSessionId}/${meta.id}`;
     if (finalized.has(key)) return;
+    if (exitCode === null && note === undefined) {
+      const exited = exits.get(key);
+      if (exited) {
+        exitCode = await exited;
+        if (!isActive(token) || finalized.has(key)) return;
+      }
+    }
     finalized.add(key);
     stopTimer(key);
 
@@ -323,7 +331,12 @@ export default function backgroundTask(pi: ExtensionAPI): void {
         const started: RunMeta = { ...meta, pid: launched.pid };
         await writeMeta(started);
         watch(started, token);
-        void launched.exited.then(code => finalize(started, code, undefined, token)).catch(() => {});
+        const key = `${started.parentSessionId}/${started.id}`;
+        const exit = launched.exited.catch(() => null);
+        exits.set(key, exit);
+        void exit.then(code => finalize(started, code, undefined, token)).finally(() => {
+          if (exits.get(key) === exit) exits.delete(key);
+        }).catch(() => {});
 
         const mode = purpose === "helper"
           ? "Helper mode; no notice will follow. Collect its report with background_wait or background_result."

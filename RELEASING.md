@@ -6,10 +6,10 @@ The only automated publication path is `pi-memoria` through `.github/workflows/p
 
 ## Package identities
 
-Prepared versions are independent and are not claims of publication. `pi-memoria` 0.7.0 is published, and 0.7.1 is prepared; the other four identities await their first publication. The root README carries the current status table:
+Prepared versions are independent and are not claims of publication. `pi-memoria` 0.7.0 is published, and 0.7.2 is prepared after the 0.7.1 release workflow failed before publication; the other four identities await their first publication. The root README carries the current status table:
 
 - `packages/pi-idle-compaction`: `pi-idle-compaction` **0.1.0**.
-- `packages/pi-memoria`: `pi-memoria` **0.7.1**, the patch release that fixes branch-crossing session windows and remembered-root eviction warnings. Version 0.7.0 added the injected profile-memory tier, local-time timestamp display, windowed session reads, and session listing. It removed the legacy `MEMORY.md` import and old-schema migrations, so only the current v4 schema opens. Version 0.6.0 was the SQLite hot-store release: `hot_memories` replaces `MEMORY.md`, the 5,000-character budget is enforced transactionally with priority-based archival, a one-time migration retires the legacy file, and `memoria_search` includes hot entries. Version 0.5.1 was the duplicate-bullet patch: identical hand-written `MEMORY.md` bullets merge into one entry instead of rejecting the whole file, so hot memory stays available; explicit duplicate IDs still fail closed. Version 0.5.0 was the audit-fix release: a symlinked `MEMORY.md` is refused instead of followed and replaced, and the package moved to a Pi peer floor of `>=1.5.0 <2` with a `1.5.0` development pin. Earlier 0.4.x work on canonical-path session containment, bounded remembered roots, malformed-config fallback, spill and snapshot hygiene, the typebox peer floor, and the non-root pruning fixture is unchanged.
+- `packages/pi-memoria`: `pi-memoria` **0.7.2**, which includes the 0.7.1 fixes for branch-crossing session windows and remembered-root eviction warnings, plus a background-wait exit-code race fix that stabilizes the release suite. Version 0.7.1 was never published. Version 0.7.0 added the injected profile-memory tier, local-time timestamp display, windowed session reads, and session listing. It removed the legacy `MEMORY.md` import and old-schema migrations, so only the current v4 schema opens. Version 0.6.0 was the SQLite hot-store release: `hot_memories` replaces `MEMORY.md`, the 5,000-character budget is enforced transactionally with priority-based archival, a one-time migration retires the legacy file, and `memoria_search` includes hot entries. Version 0.5.1 was the duplicate-bullet patch: identical hand-written `MEMORY.md` bullets merge into one entry instead of rejecting the whole file, so hot memory stays available; explicit duplicate IDs still fail closed. Version 0.5.0 was the audit-fix release: a symlinked `MEMORY.md` is refused instead of followed and replaced, and the package moved to a Pi peer floor of `>=1.5.0 <2` with a `1.5.0` development pin. Earlier 0.4.x work on canonical-path session containment, bounded remembered roots, malformed-config fallback, spill and snapshot hygiene, the typebox peer floor, and the non-root pruning fixture is unchanged.
 - `packages/pi-telegram`: `@rcsaquino/pi-telegram` **0.2.1**, preserving authenticated reply ownership through in-run custom context while keeping unrelated custom-origin runs unowned.
 - `packages/pi-image`: `@rcsaquino/pi-image` **0.1.0**, text-to-image and image-to-image generation via the OpenRouter Images API.
 - `packages/pi-background-task`: `@rcsaquino/pi-background-task` **0.1.0**, detached background forks of the current Pi session with list, result, and kill tools plus settle notices.
@@ -71,7 +71,7 @@ If the workflow fails after a successful publish (for example during the confirm
 
 After Git has deliberately been initialized, review the intended diff and commit only authorized source files. Use package-specific tags, for example:
 
-- `pi-memoria-v0.7.1`
+- `pi-memoria-v0.7.2`
 - `pi-telegram-v0.2.1`
 - `pi-image-v0.1.0`
 - `pi-idle-compaction-v0.1.0`

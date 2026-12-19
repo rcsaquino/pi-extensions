@@ -44,7 +44,7 @@ export function agentDir(env: NodeJS.ProcessEnv = process.env): string {
   return resolve(expanded);
 }
 
-/** Locate every forked session file once; keys are child session ids. */
+/** Locate every worker session file once; keys are child session ids. */
 export async function sessionFiles(): Promise<Map<string, string>> {
   const root = join(agentDir(), "sessions");
   const index = new Map<string, string>();

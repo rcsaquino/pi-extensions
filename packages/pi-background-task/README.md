@@ -1,10 +1,10 @@
 # @rcsaquino/pi-background-task
 
-Delegate long work by forking the current conversation into a detached Pi session. The worker is not a reduced subagent: it is this same agent, with the same model, tools, skills, extensions, memory, and working directory, running headless in the background.
+Delegate long work by starting a fresh detached Pi session with a self-contained brief. The worker is not a reduced subagent: it is this same agent, with the same model, tools, skills, extensions, memory, and working directory, running headless in the background. It does not receive the current conversation.
 
 ## Why
 
-A fork keeps full context and capability, and the session file lives in the normal project session directory, so a memory package's `memoria_sessions` tool can find it later when that package is installed. There is no agent registry, no separate prompt, and no skill configuration to drift.
+A brief keeps the worker focused and cheap, and the session file lives in the normal project session directory, so a memory package's `memoria_sessions` tool can find it later when that package is installed. There is no agent registry and no skill configuration to drift.
 
 This package works with no other package from this repository installed.
 
@@ -41,7 +41,7 @@ Run `/reload` in an idle session to activate it. If the worker binary is not `pi
 
 | Tool | Purpose |
 |---|---|
-| `background_task` | Fork `PI_SESSION_FILE` into a detached `pi -p` run and return a run id; requires `purpose: "helper"` or `purpose: "standalone"` |
+| `background_task` | Start a fresh detached `pi -p` run with the brief and return a run id; requires `purpose: "helper"` or `purpose: "standalone"` |
 | `background_eta` | Rebase a running standalone task's ETA from now and restart its reminder window |
 | `background_list` | Purpose, status, elapsed time, pid, and report path for this session's runs |
 | `background_result` | Paged report text, with stderr tail fallback when nothing was produced |
@@ -50,8 +50,8 @@ Run `/reload` in an idle session to activate it. If the worker binary is not `pi
 
 ## Behavior
 
-- Command: `$PI_BACKGROUND_PI` (default `pi`) `--fork <session file> --session-id <run id> --name <title> -p <prompt>` with `detached: true`, so the worker survives this process. `<prompt>` is the caller's task prefixed by a fixed operational note: the worker is detached, cannot ask questions, must end with a report, and must not nest dispatch unless the task requires it.
-- The note travels in the user message, so the system prompt and forked history stay byte-identical to the parent for prompt caching.
+- Command: `$PI_BACKGROUND_PI` (default `pi`) `--session-id <run id> --name <title> -p <prompt>` with `detached: true`, so the worker survives this process. `<prompt>` is the caller's task prefixed by a fixed operational note: the worker has no prior conversation history, cannot ask questions, must end with a report, and must not nest dispatch unless the task requires it.
+- The note travels in the user message, so the system prompt and brief are the worker's only initial context.
 - A helper run has no settle notice and no ETA reminder. Collect it with `background_wait`, or read partial output and its final report with `background_result`. `background_wait` rejects a standalone run and directs the caller to `background_result`.
 - A standalone run carries `eta_minutes` (default 10). A run still going past its ETA sends a follow-up turn asking for a revised estimate to relay, then keeps checking once per current estimate. `background_eta` rebases that window from now, so the next check follows the new promise. If no estimate is recorded by the next interval, the run raises an ETA error instead of another reminder, and repeats it until one lands or the run is killed. A run that beats its ETA sends only the settle notice. The reminder carries facts and the obligation to tell the user; wording is left to the agent. `background_eta` applies only to standalone runs.
 - One settle notice per standalone run, injected with `pi.sendMessage(..., { triggerTurn: true, deliverAs: "followUp" })`, carrying a 1,200 character excerpt and the run id. An explicit `background_kill` settles silently: no follow-up notice, but its report and `background_result` stay available. A helper run also settles silently and records `notified: true`, so recovery never retries it.
@@ -60,7 +60,7 @@ Run `/reload` in an idle session to activate it. If the worker binary is not `pi
 - No timeout. A stuck run is stopped with `background_kill`.
 - Runs are recovered on `session_start`: a dead pid finalizes the run, a settled standalone result is re-sent when it was never delivered, and a helper result stays silent. A running helper is watched but never reminded.
 - A running worker is visible to `pi-idle-compaction` through a process-local global-scope provider. That package defers idle compaction while any worker is alive. The provider is inert when the idle-compaction package is absent; it does not change the prompt, tools, or run lifecycle.
-- Artifacts are pruned on `session_start` and after recovery: a settled run is deleted when it is older than 30 days or beyond the newest 25 runs for that session, whichever comes first. Running runs and runs whose notice was never delivered are never deleted. The forked sessions are not touched.
+- Artifacts are pruned on `session_start` and after recovery: a settled run is deleted when it is older than 30 days or beyond the newest 25 runs for that session, whichever comes first. Running runs and runs whose notice was never delivered are never deleted. The worker sessions are not touched.
 
 ## Layout
 
@@ -74,7 +74,7 @@ Artifacts live outside the session store:
   stderr.log   worker stderr
 ```
 
-The forked session itself is written by Pi to the normal project session directory, next to every other session.
+The worker session itself is written by Pi to the normal project session directory, next to every other session.
 
 Metadata written by older versions used a `notify` boolean. It is read as `helper` when false and `standalone` when true or missing, then rewritten with `purpose` on the next update.
 
@@ -82,7 +82,7 @@ Metadata written by older versions used a `notify` boolean. It is read as `helpe
 
 - Print mode does not stream, so the report appears only when the run ends.
 - If the Telegram package is installed, `telegram_send` exists in the worker but refuses because it needs an inbound Telegram request context.
-- The worker sees the conversation as of the fork. Anything said afterward is invisible to it.
+- The worker sees only the brief. It does not see the current conversation, and anything said afterward is invisible to it.
 - The global provider reports only runs from this Pi process. A worker launched by another Pi process is not visible to this process's idle compaction admission.
 
 ## Development

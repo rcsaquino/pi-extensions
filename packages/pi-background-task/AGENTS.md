@@ -1,6 +1,6 @@
 # Working on @rcsaquino/pi-background-task
 
-Read [the monorepo instructions](https://github.com/rcsaquino/pi-extensions/blob/main/AGENTS.md) and [README.md](README.md). This package forks the current Pi session into a detached `pi -p` process. It is not an orchestrator, keeps no agent definitions, and does not change the worker's tools or system prompt. Each dispatched task is prefixed with a fixed operational note. The factory registers no `before_agent_start` handler and no `promptSnippet`/`promptGuidelines`, so the parent's `<tools>` and `<rules>` sections stay untouched.
+Read [the monorepo instructions](https://github.com/rcsaquino/pi-extensions/blob/main/AGENTS.md) and [README.md](README.md). This package starts a fresh detached `pi -p` process with a self-contained brief. It is not an orchestrator, keeps no agent definitions, and does not change the worker's tools or system prompt. Each dispatched task is prefixed with a fixed operational note. The factory registers no `before_agent_start` handler and no `promptSnippet`/`promptGuidelines`, so the parent's `<tools>` and `<rules>` sections stay untouched.
 
 ## Setup and verification
 
@@ -26,9 +26,9 @@ Tests are offline and cover prompt composition, notice framing, retention, settl
 ## Behavioral invariants
 
 - `background_task` requires `purpose: "helper" | "standalone"`. Helper means the current answer depends on the result and the caller collects it with `background_wait`. Standalone means the user can continue without the result and the run reports with a notice. There is no default purpose.
-- `background_task` launches `$PI_BACKGROUND_PI` (default `pi`) `--fork <PI_SESSION_FILE> --session-id <run id> --name <title> -p <prompt>` with `detached: true`, then returns immediately. A missing binary fails with the command and the `PI_BACKGROUND_PI` override in the error. `<prompt>` is the caller's task prefixed with `WORKER_NOTE` from `src/launch.ts`.
-- The note states that the run is detached, no one will answer questions, the final message is the report, and nested dispatch is forbidden unless the task requires it. It belongs to the user message, so the system prompt and forked history remain byte-identical to the parent for prompt caching.
-- Runs live under `<agent dir>/background/<parent session id>/<run id>/`; the forked session lives in the normal project session directory.
+- `background_task` launches `$PI_BACKGROUND_PI` (default `pi`) `--session-id <run id> --name <title> -p <prompt>` with `detached: true`, then returns immediately. A missing binary fails with the command and the `PI_BACKGROUND_PI` override in the error. `<prompt>` is the caller's task prefixed with `WORKER_NOTE` from `src/launch.ts`.
+- The note states that the run is detached, has no prior conversation history, no one will answer questions, the final message is the report, and nested dispatch is forbidden unless the task requires it. It belongs to the user message, so the system prompt and brief are the worker's only initial context.
+- Runs live under `<agent dir>/background/<parent session id>/<run id>/`; the worker session lives in the normal project session directory.
 - At most four concurrent runs per session and at most two nesting levels. Dispatch fails closed when a persisted session file is unavailable.
 - A dispatch that fails before the worker starts records `status: "failed"`, `notified: true`, and the chosen purpose. The caller sees the dispatch error, and recovery does not announce it later.
 - A helper run records no `etaMinutes`, sends no settle notice, and never sends an ETA reminder. It is collected with `background_wait` or `background_result`.
@@ -42,4 +42,4 @@ Tests are offline and cover prompt composition, notice framing, retention, settl
 - `src/background-work.ts` registers one provider named `pi-background-task` under `Symbol.for('idle-compaction.background-work.v1')` with `scope: 'global'`. It reports only runs whose status is `running` and whose pid plus `PI_BACKGROUND_RUN` identity is alive. It never changes the prompt, tools, or run lifecycle, and it is inert when `pi-idle-compaction` is absent. The disposer runs on `session_shutdown` and removes only its own registration.
 - Liveness checks prefer the `PI_BACKGROUND_RUN` environment marker because Pi rewrites `process.title` and `/proc/<pid>/cmdline`. The cmdline check is only a fallback for callers without that marker.
 - Print mode does not stream; the report exists only after the worker settles.
-- The worker sees the conversation as of the fork and inherits the service environment. Never persist provider credentials or write another extension's runtime state.
+- The worker sees only the brief and inherits the service environment. Never persist provider credentials or write another extension's runtime state.

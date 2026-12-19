@@ -8,7 +8,7 @@ import { sessionFiles } from "../src/store.ts";
 const isolated = await mkdtemp(join(tmpdir(), "pi-background-session-"));
 process.env.PI_CODING_AGENT_DIR = isolated;
 
-test("indexes forked session files by child session id once", async () => {
+test("indexes worker session files by child session id once", async () => {
   const dir = join(isolated, "sessions", "--root-workspace--");
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, "2026-11-07T13-56-50-193Z_bg-abc123.jsonl"), "x");

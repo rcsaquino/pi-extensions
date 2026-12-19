@@ -19,13 +19,12 @@ const MAX_DEPTH = 2;
 const POLL_MS = 2000;
 const RESULT_LIMIT = 12000;
 
-interface SessionRef { id: string; file: string }
+interface SessionRef { id: string }
 
 function sessionRef(ctx: ExtensionContext): SessionRef {
   const id = ctx.sessionManager.getSessionId();
-  const file = ctx.sessionManager.getSessionFile();
-  if (!file) throw new Error("Background tasks need a persisted session; this session is ephemeral.");
-  return { id, file };
+  if (!ctx.sessionManager.getSessionFile()) throw new Error("Background tasks need a persisted session; this session is ephemeral.");
+  return { id };
 }
 
 function newId(): string {
@@ -267,7 +266,7 @@ export default function backgroundTask(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "background_task",
     label: "Background task",
-    description: "Fork this exact conversation into a detached Pi session that keeps working while the chat stays free. The worker has every tool, skill, extension and memory you have. Returns immediately with a run id. Use purpose helper when the current answer depends on the result: start independent subtasks and collect them with background_wait; helper runs stay silent. Use purpose standalone when the user can move on without the result: the task reports back as a notice. Provide a complete, self-contained task: the worker sees the conversation as of this moment and nothing said afterward.",
+    description: "Start a fresh detached Pi session with only this brief, not the current conversation, that keeps working while the chat stays free. The worker has every tool, skill, extension and memory you have. Returns immediately with a run id. Use purpose helper when the current answer depends on the result: start independent subtasks and collect them with background_wait; helper runs stay silent. Use purpose standalone when the user can move on without the result: the task reports back as a notice. Provide a complete, self-contained brief: the worker sees only this prompt, not the current conversation.",
     parameters: Type.Object({
       title: Type.String({ minLength: 1, maxLength: 160, description: "Short single-line label for the run" }),
       task: Type.String({ minLength: 1, maxLength: 40000, description: "The complete job, including scope, constraints, and what counts as done" }),
@@ -283,7 +282,7 @@ export default function backgroundTask(pi: ExtensionAPI): void {
           throw new Error(`Background depth limit ${MAX_DEPTH} reached; finish this task instead of nesting further.`);
         }
         const purpose = parsePurpose(params.purpose);
-        const { id: parentSessionId, file: sessionFile } = sessionRef(ctx);
+        const { id: parentSessionId } = sessionRef(ctx);
         const running = (await listRuns(parentSessionId)).filter(run => run.status === "running" && processAlive(run.pid, run.childSessionId));
         if (running.length >= MAX_CONCURRENT) {
           throw new Error(`${running.length} background tasks are already running (limit ${MAX_CONCURRENT}). Wait for a helper result or a standalone notice, or kill one with background_kill.`);
@@ -314,7 +313,6 @@ export default function backgroundTask(pi: ExtensionAPI): void {
           const prompt = buildWorkerPrompt(params.task);
           await writeFile(taskPath(parentSessionId, id), `# Task\n\n${prompt}\n`, { mode: 0o600 });
           launched = launchDetached({
-            sessionFile,
             childSessionId,
             title: meta.title,
             prompt,

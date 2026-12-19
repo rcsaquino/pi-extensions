@@ -1,7 +1,7 @@
 {
   "name": "@rcsaquino/pi-background-task",
   "version": "0.1.0",
-  "description": "Fork the current Pi session into a detached background worker, with list, result, wait and kill tools plus settle notices.",
+  "description": "Run a self-contained brief in a fresh detached background Pi session, with list, result, wait and kill tools plus settle notices.",
   "type": "module",
   "license": "MIT",
   "publishConfig": { "access": "public" },

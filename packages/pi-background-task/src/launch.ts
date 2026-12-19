@@ -2,19 +2,19 @@ import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 
 export const WORKER_NOTE =
-  "[Background job] This session was started detached by the background_task tool. " +
+  "[Background job] This is a fresh detached session started by the background_task tool. " +
+  "You have no prior conversation history; the assignment below is your entire brief. " +
   "No one will read intermediate output or answer questions; do not ask for confirmation. " +
   "Carry out the assignment below and finish with a concise plain-text report: what you did, " +
   "files or paths produced, verification, and any blockers. Do not dispatch another background " +
   "task unless the assignment explicitly requires it.";
 
-/** Prefix a task with the operational contract a fork cannot guarantee. */
+/** Prefix a task with the operational contract the worker needs to finish unattended. */
 export function buildWorkerPrompt(task: string): string {
   return `${WORKER_NOTE}\n\n---\n\n${task}`;
 }
 
 export interface LaunchOptions {
-  sessionFile: string;
   childSessionId: string;
   title: string;
   prompt: string;
@@ -29,14 +29,13 @@ export interface LaunchResult {
   exited: Promise<number | null>;
 }
 
-/** Fork the session into a detached `pi -p` process whose stdout is the report. */
+/** Start a fresh detached `pi -p` process whose stdout is the report. */
 export function launchDetached(options: LaunchOptions): LaunchResult {
   const out = openSync(options.reportPath, "a", 0o600);
   const err = openSync(options.stderrPath, "a", 0o600);
   const command = process.env.PI_BACKGROUND_PI ?? "pi";
   try {
     const child = spawn(command, [
-      "--fork", options.sessionFile,
       "--session-id", options.childSessionId,
       "--name", options.title,
       "-p", options.prompt,
